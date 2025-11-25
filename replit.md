@@ -117,6 +117,13 @@ Preferred communication style: Simple, everyday language.
   - Each bot requires OAuth token (oauth:xxxxx format)
   - Supports multiple simultaneous bot connections to same channel
 
+- **Twitch Helix API** (`server/twitch-api.ts`)
+  - Fetches live stream metadata (title, category, viewer count, tags, language)
+  - Retrieves broadcaster profile information and images
+  - Uses OAuth client credentials flow for app-level authentication
+  - Requires `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` environment variables
+  - Stream context is integrated into AI engine prompts for context-aware responses
+
 **Database:**
 - **Neon Serverless PostgreSQL** - Cloud PostgreSQL database
   - WebSocket-based connection pooling
@@ -155,5 +162,7 @@ Preferred communication style: Simple, everyday language.
 **Environment Requirements:**
 - `DATABASE_URL` - PostgreSQL connection string
 - `OPENAI_API_KEY` - OpenAI API authentication
+- `TWITCH_CLIENT_ID` - Twitch Developer Application Client ID (for stream metadata)
+- `TWITCH_CLIENT_SECRET` - Twitch Developer Application Client Secret (for stream metadata)
 - Bot OAuth tokens stored per-bot in database
 - Target Twitch channel configurable via settings
