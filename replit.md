@@ -71,7 +71,16 @@ Preferred communication style: Simple, everyday language.
    - Anti-flood protection and rate limiting
    - Activity-based response delay modulation
 
-5. **Storage Layer** (`storage.ts`)
+5. **Message Quality Validator** (`message-validator.ts`)
+   - Filters all bot messages before sending to ensure human-like quality
+   - Detects and rejects error messages ("ERROR", "undefined", "I cannot access data")
+   - Blocks AI self-references ("As an AI", "I'm a language model")
+   - Removes bot-like patterns ("How can I help you today?", "Feel free to ask")
+   - Strips markdown/formatting not suitable for Twitch chat
+   - Supports automatic regeneration (up to 3 attempts) for rejected messages
+   - Provides quality metrics via `/api/validator/stats` endpoint
+
+6. **Storage Layer** (`storage.ts`)
    - Abstraction over database operations
    - Handles all CRUD operations for bots, personalities, memories, chatters, and settings
 
