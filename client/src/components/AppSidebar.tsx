@@ -15,13 +15,11 @@ import {
   LayoutDashboard,
   Bot,
   MessageSquare,
-  Brain,
   Settings,
-  Key,
-  Activity,
-  Tv,
+  Users,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { useBots } from "@/hooks/use-bots";
 
 const menuItems = [
   {
@@ -34,16 +32,13 @@ const menuItems = [
   {
     group: "Bot Management",
     items: [
-      { title: "All Bots", path: "/bots", icon: Bot },
-      { title: "Personalities", path: "/personalities", icon: Activity },
-      { title: "Memory", path: "/memory", icon: Brain },
+      { title: "Bots & Personalities", path: "/bots", icon: Bot },
+      { title: "Twitch Accounts", path: "/credentials", icon: Users },
     ],
   },
   {
     group: "Configuration",
     items: [
-      { title: "Stream Context", path: "/stream", icon: Tv },
-      { title: "Credentials", path: "/credentials", icon: Key },
       { title: "Settings", path: "/settings", icon: Settings },
     ],
   },
@@ -51,6 +46,9 @@ const menuItems = [
 
 export function AppSidebar() {
   const [location] = useLocation();
+  const { data: bots } = useBots();
+  const connectedCount = bots?.filter(b => b.status === "online").length || 0;
+  const totalCount = bots?.length || 0;
 
   return (
     <Sidebar>
@@ -60,8 +58,8 @@ export function AppSidebar() {
             <Bot className="h-4 w-4 text-primary-foreground" />
           </div>
           <div>
-            <h1 className="font-semibold text-sm">Bot Manager</h1>
-            <p className="text-xs text-muted-foreground">5 Bots Active</p>
+            <h1 className="font-semibold text-sm">Twitch Bots</h1>
+            <p className="text-xs text-muted-foreground">{connectedCount}/{totalCount} Connected</p>
           </div>
         </div>
       </SidebarHeader>
