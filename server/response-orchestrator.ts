@@ -1,6 +1,7 @@
 import { twitchManager } from "./twitch-manager";
 import { aiEngine } from "./ai-engine";
 import { messageTimingEngine } from "./message-timing";
+import { messageValidator } from "./message-validator";
 import { storage } from "./storage";
 import { ChatMessage, Bot, Settings } from "@shared/schema";
 import { EventEmitter } from "events";
@@ -85,6 +86,8 @@ export class ResponseOrchestrator extends EventEmitter {
     responseType: string,
     settings: Settings
   ): Promise<void> {
+    const MAX_REGENERATION_ATTEMPTS = 3;
+    
     try {
       const personality = await storage.getPersonality(bot.id);
       const memories = await storage.getRelevantMemories(bot.id, 15);
@@ -100,25 +103,64 @@ export class ResponseOrchestrator extends EventEmitter {
 
       const streamContext = await storage.getStreamContext(triggerMessage.channel);
 
-      const response = await aiEngine.generateResponse({
-        bot,
-        personality: personality || null,
-        recentMessages,
-        memories,
-        relevantChatters,
-        streamContext: streamContext || null,
-        settings,
-        triggerMessage,
-        conversationType: responseType as any,
-      });
+      let validatedMessage: string | null = null;
+      let attempts = 0;
 
-      if (!response.shouldRespond || !response.message) {
+      while (!validatedMessage && attempts < MAX_REGENERATION_ATTEMPTS) {
+        attempts++;
+        
+        const response = await aiEngine.generateResponse({
+          bot,
+          personality: personality || null,
+          recentMessages,
+          memories,
+          relevantChatters,
+          streamContext: streamContext || null,
+          settings,
+          triggerMessage,
+          conversationType: responseType as any,
+        });
+
+        if (!response.shouldRespond || !response.message) {
+          return;
+        }
+
+        let messageToCheck = messageValidator.cleanMessage(response.message);
+        
+        const validation = messageValidator.validate(messageToCheck, bot.name);
+
+        if (validation.isValid) {
+          validatedMessage = messageToCheck;
+          if (validation.severity === "warning") {
+            console.log(`[ResponseOrchestrator] Message passed with warning (${bot.name}): ${validation.reason}`);
+          }
+        } else {
+          console.log(`[ResponseOrchestrator] Message rejected (${bot.name}, attempt ${attempts}/${MAX_REGENERATION_ATTEMPTS}): ${validation.reason}`);
+          
+          if (validation.suggestedAction === "discard") {
+            console.log(`[ResponseOrchestrator] Discarding message, will not regenerate`);
+            return;
+          }
+          
+          if (attempts >= MAX_REGENERATION_ATTEMPTS) {
+            console.log(`[ResponseOrchestrator] Max regeneration attempts reached, discarding response`);
+            this.emit("responseRejected", {
+              botId: bot.id,
+              reason: validation.reason,
+              attempts,
+            });
+            return;
+          }
+        }
+      }
+
+      if (!validatedMessage) {
         return;
       }
 
       const delay = await messageTimingEngine.calculateDelay(
         bot.id,
-        response.message.length,
+        validatedMessage.length,
         responseType,
         settings
       );
@@ -128,16 +170,17 @@ export class ResponseOrchestrator extends EventEmitter {
       const responseId = `${bot.id}-${triggerMessage.id}-${Date.now()}`;
       this.pendingResponses.set(responseId, {
         botId: bot.id,
-        message: response.message,
+        message: validatedMessage,
         scheduledTime,
         triggerMessageId: triggerMessage.id,
       });
 
       this.emit("responseQueued", {
         botId: bot.id,
-        message: response.message,
+        message: validatedMessage,
         delay,
         responseType,
+        validationAttempts: attempts,
       });
 
     } catch (error) {
@@ -178,21 +221,37 @@ export class ResponseOrchestrator extends EventEmitter {
     }
   }
 
-  async sendManualMessage(botId: string, message: string): Promise<boolean> {
+  async sendManualMessage(botId: string, message: string, skipValidation: boolean = false): Promise<{ success: boolean; reason?: string }> {
     const settings = await storage.getSettings();
     
     if (messageTimingEngine.isRateLimited(botId, settings)) {
       console.log(`[ResponseOrchestrator] Bot ${botId} is rate limited`);
-      return false;
+      return { success: false, reason: "Rate limited" };
     }
 
-    const success = await twitchManager.sendMessage(botId, message);
+    let messageToSend = messageValidator.cleanMessage(message);
+    
+    if (!skipValidation) {
+      const bot = await storage.getBot(botId);
+      const validation = messageValidator.validate(messageToSend, bot?.name);
+      
+      if (!validation.isValid) {
+        console.log(`[ResponseOrchestrator] Manual message rejected: ${validation.reason}`);
+        return { success: false, reason: validation.reason };
+      }
+    }
+
+    const success = await twitchManager.sendMessage(botId, messageToSend);
     
     if (success) {
       messageTimingEngine.recordMessage(botId);
     }
 
-    return success;
+    return { success };
+  }
+
+  getValidatorStats() {
+    return messageValidator.getStats();
   }
 
   async connectBot(botId: string): Promise<boolean> {

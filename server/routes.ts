@@ -146,18 +146,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/bots/:id/message", async (req: Request, res: Response) => {
     try {
-      const { message } = req.body;
+      const { message, skipValidation } = req.body;
       if (!message) {
         return res.status(400).json({ error: "Message is required" });
       }
-      const success = await responseOrchestrator.sendManualMessage(req.params.id, message);
-      if (success) {
+      const result = await responseOrchestrator.sendManualMessage(req.params.id, message, skipValidation);
+      if (result.success) {
         res.json({ success: true });
       } else {
-        res.status(400).json({ error: "Failed to send message" });
+        res.status(400).json({ error: "Message rejected", reason: result.reason });
       }
     } catch (error) {
       res.status(500).json({ error: "Failed to send message" });
+    }
+  });
+
+  app.get("/api/validator/stats", async (_req: Request, res: Response) => {
+    try {
+      const stats = responseOrchestrator.getValidatorStats();
+      res.json(stats);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch validator stats" });
     }
   });
 
