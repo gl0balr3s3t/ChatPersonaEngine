@@ -5,27 +5,46 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Key, ExternalLink, Check, AlertCircle, Loader2 } from "lucide-react";
-import { useBots, useUpdateBot, useConnectBot, useDisconnectBot, useJoinChannel, useSettings } from "@/hooks/use-bots";
+import { Key, Check, AlertCircle, Loader2, RefreshCw, Radio, Gamepad2, Users, Globe, Tag } from "lucide-react";
+import { useBots, useUpdateBot, useConnectBot, useDisconnectBot, useJoinChannel, useSettings, useStreamContext, useRefreshStreamMetadata, useTwitchApiStatus } from "@/hooks/use-bots";
 import { useToast } from "@/hooks/use-toast";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 
 export default function Credentials() {
   const { toast } = useToast();
   const { data: bots, isLoading: botsLoading } = useBots();
   const { data: settings, isLoading: settingsLoading } = useSettings();
+  const { data: twitchStatus } = useTwitchApiStatus();
   const [channelInput, setChannelInput] = useState("");
   
   const updateBot = useUpdateBot();
   const connectBot = useConnectBot();
   const disconnectBot = useDisconnectBot();
   const joinChannel = useJoinChannel();
+  const refreshMetadata = useRefreshStreamMetadata();
+  
+  const { data: streamContext, isLoading: streamLoading } = useStreamContext(settings?.targetChannel || "");
 
   useEffect(() => {
     if (settings?.targetChannel) {
       setChannelInput(settings.targetChannel);
     }
   }, [settings?.targetChannel]);
+
+  const handleRefreshMetadata = async () => {
+    if (!settings?.targetChannel) {
+      toast({ title: "No channel set", description: "Please set a target channel first", variant: "destructive" });
+      return;
+    }
+    try {
+      await refreshMetadata.mutateAsync(settings.targetChannel);
+      toast({ title: "Stream info updated", description: "Fetched latest stream metadata from Twitch" });
+    } catch (error: any) {
+      const message = error?.message || "Failed to fetch stream metadata";
+      toast({ title: "Error", description: message, variant: "destructive" });
+    }
+  };
 
   const handleSaveChannel = async () => {
     if (!channelInput.trim()) {
@@ -131,16 +150,126 @@ export default function Credentials() {
             The Twitch channel all bots will join and interact in
             {settings?.targetChannel && ` (Current: #${settings.targetChannel})`}
           </p>
-          <Button 
-            onClick={handleSaveChannel}
-            disabled={joinChannel.isPending}
-            data-testid="button-save-channel"
-          >
-            {joinChannel.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-            Save Channel
-          </Button>
+          <div className="flex gap-2">
+            <Button 
+              onClick={handleSaveChannel}
+              disabled={joinChannel.isPending}
+              data-testid="button-save-channel"
+            >
+              {joinChannel.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+              Save Channel
+            </Button>
+            {settings?.targetChannel && (
+              <Button
+                variant="outline"
+                onClick={handleRefreshMetadata}
+                disabled={refreshMetadata.isPending || !twitchStatus?.configured}
+                data-testid="button-refresh-metadata"
+              >
+                {refreshMetadata.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <RefreshCw className="h-4 w-4 mr-2" />}
+                Fetch Stream Info
+              </Button>
+            )}
+          </div>
         </div>
       </Card>
+
+      {settings?.targetChannel && (
+        <Card className="p-4">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2">
+              <Radio className="h-4 w-4 text-muted-foreground" />
+              <span className="font-medium">Stream Information</span>
+            </div>
+            {streamContext?.isLive ? (
+              <Badge variant="default" className="bg-red-500 hover:bg-red-600">Live</Badge>
+            ) : (
+              <Badge variant="secondary">Offline</Badge>
+            )}
+          </div>
+
+          {!twitchStatus?.configured && (
+            <div className="flex items-start gap-3 p-3 rounded-md bg-status-away/10 border border-status-away/20 mb-4">
+              <AlertCircle className="h-4 w-4 text-status-away shrink-0 mt-0.5" />
+              <div className="text-sm">
+                <p className="font-medium text-status-away">Twitch API Not Configured</p>
+                <p className="text-muted-foreground mt-1">
+                  Set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET in your secrets to enable automatic stream metadata fetching.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {streamLoading ? (
+            <div className="space-y-3">
+              <Skeleton className="h-4 w-3/4" />
+              <Skeleton className="h-4 w-1/2" />
+            </div>
+          ) : streamContext ? (
+            <div className="space-y-4">
+              <div className="flex items-start gap-4">
+                {streamContext?.profileImageUrl ? (
+                  <Avatar className="h-16 w-16">
+                    <AvatarImage src={streamContext.profileImageUrl} alt={streamContext.channel || ""} />
+                    <AvatarFallback>{(streamContext.channel || settings?.targetChannel || "?").charAt(0).toUpperCase()}</AvatarFallback>
+                  </Avatar>
+                ) : (
+                  <Avatar className="h-16 w-16">
+                    <AvatarFallback>{(streamContext?.channel || settings?.targetChannel || "?").charAt(0).toUpperCase()}</AvatarFallback>
+                  </Avatar>
+                )}
+                <div className="flex-1 min-w-0">
+                  <h3 className="font-medium truncate">#{streamContext?.channel || settings?.targetChannel || "unknown"}</h3>
+                  {streamContext?.title && (
+                    <p className="text-sm text-muted-foreground mt-1 line-clamp-2">{streamContext.title}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                {streamContext?.category && (
+                  <div className="flex items-center gap-2">
+                    <Gamepad2 className="h-4 w-4 text-muted-foreground" />
+                    <span className="truncate">{streamContext.category}</span>
+                  </div>
+                )}
+                {streamContext?.isLive && streamContext?.viewerCount !== undefined && streamContext.viewerCount > 0 && (
+                  <div className="flex items-center gap-2">
+                    <Users className="h-4 w-4 text-muted-foreground" />
+                    <span>{streamContext.viewerCount.toLocaleString()} viewers</span>
+                  </div>
+                )}
+                {streamContext?.language && (
+                  <div className="flex items-center gap-2">
+                    <Globe className="h-4 w-4 text-muted-foreground" />
+                    <span className="uppercase">{streamContext.language}</span>
+                  </div>
+                )}
+                {streamContext?.tags && Array.isArray(streamContext.tags) && streamContext.tags.length > 0 && (
+                  <div className="flex items-center gap-2 col-span-2">
+                    <Tag className="h-4 w-4 text-muted-foreground shrink-0" />
+                    <div className="flex flex-wrap gap-1">
+                      {streamContext.tags.slice(0, 5).map((tag, i) => (
+                        <Badge key={i} variant="secondary" className="text-xs">{tag}</Badge>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {streamContext?.updatedAt && (
+                <p className="text-xs text-muted-foreground">
+                  Last updated: {new Date(streamContext.updatedAt).toLocaleString()}
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              No stream information available. Click "Fetch Stream Info" to get the latest data.
+            </p>
+          )}
+        </Card>
+      )}
 
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-medium">Twitch Bot Accounts</h2>

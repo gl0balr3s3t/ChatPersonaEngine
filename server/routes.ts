@@ -5,8 +5,19 @@ import { storage } from "./storage";
 import { responseOrchestrator } from "./response-orchestrator";
 import { twitchManager } from "./twitch-manager";
 import { aiEngine } from "./ai-engine";
+import { twitchApi } from "./twitch-api";
 import { insertBotSchema, insertPersonalitySchema, insertSettingsSchema, insertMemorySchema, type Bot } from "@shared/schema";
 import { z } from "zod";
+
+const TWITCH_CLIENT_ID = process.env.TWITCH_CLIENT_ID;
+const TWITCH_CLIENT_SECRET = process.env.TWITCH_CLIENT_SECRET;
+
+if (TWITCH_CLIENT_ID && TWITCH_CLIENT_SECRET) {
+  twitchApi.initialize(TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET);
+  console.log("[TwitchAPI] Initialized with client credentials");
+} else {
+  console.log("[TwitchAPI] Not configured - set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET");
+}
 
 let wss: WebSocketServer;
 
@@ -274,6 +285,58 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch stream context" });
     }
+  });
+
+  app.post("/api/stream/:channel/refresh", async (req: Request, res: Response) => {
+    try {
+      if (!twitchApi.isConfigured()) {
+        return res.status(400).json({ 
+          error: "Twitch API not configured", 
+          message: "Set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET to enable stream metadata" 
+        });
+      }
+      
+      const metadata = await twitchApi.getStreamMetadata(req.params.channel);
+      
+      const context = await storage.updateStreamContext(req.params.channel, {
+        channel: metadata.channelName,
+        title: metadata.streamTitle,
+        category: metadata.gameName,
+        gameId: metadata.gameId,
+        isLive: metadata.isLive,
+        viewerCount: metadata.viewerCount,
+        startedAt: metadata.startedAt ? new Date(metadata.startedAt) : null,
+        language: metadata.language,
+        tags: metadata.tags || [],
+        isMature: metadata.isMature,
+        broadcasterId: metadata.broadcasterId,
+        broadcasterDescription: metadata.broadcasterDescription,
+        profileImageUrl: metadata.profileImageUrl,
+      });
+      
+      broadcast({ type: "stream:updated", context });
+      res.json({ ...context, metadata });
+    } catch (error: any) {
+      console.error("[API] Stream refresh error:", error);
+      const message = error?.message || "Failed to refresh stream metadata";
+      
+      if (message.includes("not found")) {
+        return res.status(404).json({ error: "Channel not found", message });
+      }
+      if (message.includes("not configured")) {
+        return res.status(400).json({ error: "API not configured", message });
+      }
+      res.status(500).json({ error: "Failed to refresh stream metadata", message });
+    }
+  });
+
+  app.get("/api/twitch/status", async (_req: Request, res: Response) => {
+    res.json({ 
+      configured: twitchApi.isConfigured(),
+      message: twitchApi.isConfigured() 
+        ? "Twitch API is ready" 
+        : "Set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET to enable stream metadata"
+    });
   });
 
   app.patch("/api/stream/:channel", async (req: Request, res: Response) => {

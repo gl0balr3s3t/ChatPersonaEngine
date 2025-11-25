@@ -98,9 +98,16 @@ export const streamContext = pgTable("stream_context", {
   channel: text("channel").notNull().unique(),
   title: text("title"),
   category: text("category"),
+  gameId: text("game_id"),
   isLive: boolean("is_live").notNull().default(false),
   viewerCount: integer("viewer_count").notNull().default(0),
   startedAt: timestamp("started_at"),
+  language: text("language"),
+  tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+  isMature: boolean("is_mature").notNull().default(false),
+  broadcasterId: text("broadcaster_id"),
+  broadcasterDescription: text("broadcaster_description"),
+  profileImageUrl: text("profile_image_url"),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 

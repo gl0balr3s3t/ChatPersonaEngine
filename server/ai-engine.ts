@@ -169,11 +169,36 @@ CRITICAL RULES:
       }
     }
 
-    if (streamContext && streamContext.isLive) {
-      prompt += `\nSTREAM CONTEXT:
-- Title: "${streamContext.title || 'Unknown'}"
-- Category: ${streamContext.category || 'Unknown'}
-- Viewers: ${streamContext.viewerCount || 'Unknown'}
+    if (streamContext) {
+      prompt += `\nSTREAM CONTEXT:`;
+      if (streamContext.isLive) {
+        prompt += `
+- LIVE NOW with ${streamContext.viewerCount?.toLocaleString() || 'unknown'} viewers`;
+      } else {
+        prompt += `
+- Stream is currently OFFLINE`;
+      }
+      if (streamContext.title) {
+        prompt += `
+- Title: "${streamContext.title}"`;
+      }
+      if (streamContext.category) {
+        prompt += `
+- Playing/Category: ${streamContext.category}`;
+      }
+      if (streamContext.language) {
+        prompt += `
+- Language: ${streamContext.language.toUpperCase()}`;
+      }
+      if (streamContext.tags && streamContext.tags.length > 0) {
+        prompt += `
+- Tags: ${streamContext.tags.slice(0, 5).join(", ")}`;
+      }
+      if (streamContext.broadcasterDescription) {
+        prompt += `
+- Channel description: "${streamContext.broadcasterDescription.slice(0, 200)}${streamContext.broadcasterDescription.length > 200 ? '...' : ''}"`;
+      }
+      prompt += `
 `;
     }
 

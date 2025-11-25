@@ -192,6 +192,24 @@ export function useUpdateStreamContext() {
   });
 }
 
+export function useRefreshStreamMetadata() {
+  return useMutation({
+    mutationFn: async (channel: string) => {
+      const res = await apiRequest("POST", `/api/stream/${channel}/refresh`);
+      return res.json();
+    },
+    onSuccess: (_, channel) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/stream", channel] });
+    },
+  });
+}
+
+export function useTwitchApiStatus() {
+  return useQuery<{ configured: boolean; message: string }>({
+    queryKey: ["/api/twitch/status"],
+  });
+}
+
 export function useJoinChannel() {
   return useMutation({
     mutationFn: async (channel: string) => {
