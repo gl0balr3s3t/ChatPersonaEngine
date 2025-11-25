@@ -1,324 +1,331 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { StatsCards, type DashboardStats } from "@/components/StatsCards";
-import { StreamContext, type StreamInfo } from "@/components/StreamContext";
+import { StreamContext } from "@/components/StreamContext";
 import { BotGrid } from "@/components/BotGrid";
 import { ChatLog } from "@/components/ChatLog";
-import { MemoryPanel, type MemoryItem, type ChatterMemory } from "@/components/MemoryPanel";
+import { MemoryPanel } from "@/components/MemoryPanel";
 import { MessageQueue, type QueuedMessage } from "@/components/MessageQueue";
 import { PersonalityEditor, type BotPersonality } from "@/components/PersonalityEditor";
-import type { BotData } from "@/components/BotCard";
-import type { ChatMessageData } from "@/components/ChatMessage";
+import { useBots, useSettings, useChatMessages, useMemories, useChatters, useUpdatePersonality, useStatus, useStartOrchestrator, useStopOrchestrator, useJoinChannel, useUpdateStreamContext, type BotWithPersonality } from "@/hooks/use-bots";
+import { useWebSocket } from "@/hooks/use-websocket";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Play, Square, Loader2 } from "lucide-react";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/hooks/use-toast";
+import type { Personality } from "@shared/schema";
 
-// todo: remove mock functionality
-const mockStats: DashboardStats = {
-  totalMessages: 247,
-  messageChange: 12,
-  memoryNodes: 1834,
-  memoryChange: 3,
-  uniqueChatters: 45,
-  chatterChange: -5,
-  uptime: "2h 34m",
-};
+function PersonalityEditorWrapper({
+  editingBot,
+  editingBotData,
+  editingPersonality,
+  onSave,
+}: {
+  editingBot: string;
+  editingBotData: BotWithPersonality | undefined;
+  editingPersonality: Personality;
+  onSave: (personality: BotPersonality) => void;
+}) {
+  const [localPersonality, setLocalPersonality] = useState<BotPersonality>({
+    id: editingBot,
+    name: editingBotData?.name || "",
+    description: editingPersonality.description,
+    traits: {
+      humor: editingPersonality.humor,
+      formality: editingPersonality.formality,
+      enthusiasm: editingPersonality.enthusiasm,
+      technicality: editingPersonality.technicality,
+      sass: editingPersonality.sass,
+    },
+    catchphrases: editingPersonality.catchphrases,
+    topics: editingPersonality.topics,
+    avoidTopics: editingPersonality.avoidTopics,
+    exampleDialogues: editingPersonality.exampleDialogues,
+  });
 
-const mockStream: StreamInfo = {
-  title: "Building a Multi-Bot Chat System in Go! | !project !discord",
-  category: "Software and Game Development",
-  viewerCount: 127,
-  uptime: "2h 34m",
-  isLive: true,
-  streamerName: "Soypete",
-};
-
-const mockBots: BotData[] = [
-  {
-    id: "1",
-    name: "Pedro",
-    username: "soy_llm_bot",
-    status: "online",
-    personality: "Friendly Go enthusiast, loves helping",
-    messagesSent: 47,
-    lastActive: "2m ago",
-    color: "#8b5cf6",
-  },
-  {
-    id: "2",
-    name: "Maria",
-    username: "bot_maria",
-    status: "online",
-    personality: "Sassy Rustacean, playful rivalry",
-    messagesSent: 32,
-    lastActive: "5m ago",
-    color: "#f59e0b",
-  },
-  {
-    id: "3",
-    name: "Dave",
-    username: "dev_dave",
-    status: "connecting",
-    personality: "Chill mentor, explains concepts simply",
-    messagesSent: 18,
-    lastActive: "1m ago",
-    color: "#22c55e",
-  },
-  {
-    id: "4",
-    name: "Luna",
-    username: "luna_bot",
-    status: "online",
-    personality: "Curious learner, asks great questions",
-    messagesSent: 24,
-    lastActive: "30s ago",
-    color: "#3b82f6",
-  },
-  {
-    id: "5",
-    name: "Max",
-    username: "max_hype",
-    status: "offline",
-    personality: "Hype machine, celebrates everything",
-    messagesSent: 0,
-    lastActive: "2h ago",
-    color: "#ef4444",
-  },
-];
-
-const mockMessages: ChatMessageData[] = [
-  {
-    id: "1",
-    username: "streamer",
-    displayName: "Soypete",
-    message: "Welcome everyone! Today we're building a Twitch bot in Go",
-    timestamp: "2:30 PM",
-    color: "#ef4444",
-  },
-  {
-    id: "2",
-    username: "viewer1",
-    displayName: "GolangFan",
-    message: "Let's gooo! Been waiting for this stream",
-    timestamp: "2:31 PM",
-    color: "#22c55e",
-  },
-  {
-    id: "3",
-    username: "soy_llm_bot",
-    displayName: "Pedro",
-    message: "Hey everyone! I'm so excited to see what we build today. Go is the best language!",
-    timestamp: "2:31 PM",
-    isBot: true,
-    botId: "1",
-    color: "#8b5cf6",
-  },
-  {
-    id: "4",
-    username: "bot_maria",
-    displayName: "Maria",
-    message: "@Pedro I think Rust would disagree with you there haha",
-    timestamp: "2:32 PM",
-    isBot: true,
-    botId: "2",
-    color: "#f59e0b",
-  },
-  {
-    id: "5",
-    username: "viewer2",
-    displayName: "TechNewbie",
-    message: "What IDE do you recommend for Go?",
-    timestamp: "2:33 PM",
-    color: "#3b82f6",
-  },
-  {
-    id: "6",
-    username: "soy_llm_bot",
-    displayName: "Pedro",
-    message: "VSCode with the Go extension is amazing! GoLand is great too if you want a full IDE experience",
-    timestamp: "2:33 PM",
-    isBot: true,
-    botId: "1",
-    color: "#8b5cf6",
-  },
-  {
-    id: "7",
-    username: "dev_dave",
-    displayName: "Dave",
-    message: "Don't forget to configure goimports for auto-formatting, it's a game changer",
-    timestamp: "2:34 PM",
-    isBot: true,
-    botId: "3",
-    color: "#22c55e",
-  },
-  {
-    id: "8",
-    username: "luna_bot",
-    displayName: "Luna",
-    message: "Ooh what's goimports? Is it like prettier for Go?",
-    timestamp: "2:34 PM",
-    isBot: true,
-    botId: "4",
-    color: "#3b82f6",
-  },
-];
-
-const mockMemories: MemoryItem[] = [
-  {
-    id: "1",
-    type: "short",
-    content: "User TechNewbie asked about IDE recommendations",
-    subject: "Question",
-    timestamp: "2:33 PM",
-    importance: 0.8,
-  },
-  {
-    id: "2",
-    type: "short",
-    content: "Maria made a joke about Rust vs Go",
-    subject: "Conversation",
-    timestamp: "2:32 PM",
-    importance: 0.6,
-  },
-  {
-    id: "3",
-    type: "mid",
-    content: "Stream topic: Building a Twitch bot in Go",
-    subject: "Context",
-    timestamp: "Today",
-    importance: 0.9,
-  },
-  {
-    id: "4",
-    type: "long",
-    content: "Soypete streams Go content regularly on weekends",
-    subject: "Pattern",
-    timestamp: "6 months",
-    importance: 0.9,
-  },
-];
-
-const mockChatters: ChatterMemory[] = [
-  {
-    username: "golangfan",
-    displayName: "GolangFan",
-    interactionCount: 234,
-    lastSeen: "2m ago",
-    facts: ["Loves Go", "Works at startup", "Interested in concurrency"],
-    sentiment: "positive",
-    color: "#22c55e",
-  },
-  {
-    username: "technewbie",
-    displayName: "TechNewbie",
-    interactionCount: 12,
-    lastSeen: "5m ago",
-    facts: ["New to programming", "Learning Python"],
-    sentiment: "neutral",
-    color: "#3b82f6",
-  },
-];
-
-const mockQueue: QueuedMessage[] = [
-  {
-    id: "1",
-    botName: "Pedro",
-    botColor: "#8b5cf6",
-    message: "That's a great question! Let me think about it...",
-    scheduledIn: "3s",
-    status: "pending",
-  },
-  {
-    id: "2",
-    botName: "Maria",
-    botColor: "#f59e0b",
-    message: "@Pedro I bet you'll say something about goroutines",
-    scheduledIn: "8s",
-    status: "pending",
-  },
-];
-
-const mockPersonalities: Record<string, BotPersonality> = {
-  "1": {
-    id: "1",
-    name: "Pedro",
-    description: "A friendly and enthusiastic Go programmer who loves helping people learn. Has strong opinions about code style but delivers them with humor.",
-    traits: { humor: 75, formality: 30, enthusiasm: 85, technicality: 70, sass: 45 },
-    catchphrases: ["Let's gooo!", "That's the Go way!", "Ooh interesting question"],
-    topics: ["Go programming", "Concurrency", "Clean code", "Testing"],
-    avoidTopics: ["Politics", "Drama"],
-    exampleDialogues: ["User: How do I handle errors in Go?", "Pedro: Ah, error handling! The Go way is explicit - check those errors!"],
-  },
-  "2": {
-    id: "2",
-    name: "Maria",
-    description: "A playful Rust advocate who enjoys friendly competition with Go fans. Sharp wit, technical depth, always supportive underneath the sass.",
-    traits: { humor: 85, formality: 20, enthusiasm: 70, technicality: 80, sass: 90 },
-    catchphrases: ["Rust btw", "Memory safe from birth", "*laughs in zero-cost abstractions*"],
-    topics: ["Rust", "Systems programming", "Memory safety", "WebAssembly"],
-    avoidTopics: ["C++"],
-    exampleDialogues: ["User: Is Rust hard to learn?", "Maria: The borrow checker is just a strict friend - tough love, you know?"],
-  },
-};
+  return (
+    <div className="h-[500px]">
+      <PersonalityEditor
+        personality={localPersonality}
+        onChange={setLocalPersonality}
+        onSave={() => onSave(localPersonality)}
+      />
+    </div>
+  );
+}
 
 export default function Dashboard() {
-  const [selectedBot, setSelectedBot] = useState<string | undefined>("1");
-  const [queuedMessages, setQueuedMessages] = useState(mockQueue);
-  const [isPaused, setIsPaused] = useState(false);
+  const { toast } = useToast();
+  const { isConnected } = useWebSocket();
+  
+  const { data: bots, isLoading: botsLoading } = useBots();
+  const { data: settings, isLoading: settingsLoading } = useSettings();
+  const { data: status } = useStatus();
+  const { data: chatters } = useChatters();
+  
+  const channel = settings?.targetChannel || "";
+  const { data: messages } = useChatMessages(channel);
+  
+  const [selectedBot, setSelectedBot] = useState<string | undefined>();
+  const { data: memories } = useMemories(selectedBot || "");
+  
   const [editingBot, setEditingBot] = useState<string | null>(null);
-  const [personalities, setPersonalities] = useState(mockPersonalities);
+  const [channelInput, setChannelInput] = useState("");
+  
+  const startOrchestrator = useStartOrchestrator();
+  const stopOrchestrator = useStopOrchestrator();
+  const joinChannel = useJoinChannel();
+  const updatePersonality = useUpdatePersonality();
+  const updateStreamContext = useUpdateStreamContext();
 
-  const handleCancelMessage = (id: string) => {
-    setQueuedMessages((msgs) => msgs.filter((m) => m.id !== id));
+  useEffect(() => {
+    if (bots && bots.length > 0 && !selectedBot) {
+      setSelectedBot(bots[0].id);
+    }
+  }, [bots, selectedBot]);
+
+  useEffect(() => {
+    if (settings?.targetChannel) {
+      setChannelInput(settings.targetChannel);
+    }
+  }, [settings]);
+
+  const handleStartStop = async () => {
+    try {
+      if (status?.isRunning) {
+        await stopOrchestrator.mutateAsync();
+        toast({ title: "Bots stopped", description: "All bots have been disconnected" });
+      } else {
+        await startOrchestrator.mutateAsync();
+        toast({ title: "Bots started", description: "Orchestrator is now running" });
+      }
+    } catch (error) {
+      toast({ title: "Error", description: "Failed to toggle orchestrator", variant: "destructive" });
+    }
+  };
+
+  const handleJoinChannel = async () => {
+    if (!channelInput.trim()) return;
+    try {
+      await joinChannel.mutateAsync(channelInput.trim());
+      toast({ title: "Joined channel", description: `Now monitoring #${channelInput}` });
+    } catch (error) {
+      toast({ title: "Error", description: "Failed to join channel", variant: "destructive" });
+    }
   };
 
   const handleEditBot = (id: string) => {
     setEditingBot(id);
   };
 
-  const handleSavePersonality = () => {
-    console.log("Saving personality:", editingBot);
-    setEditingBot(null);
+  const handleSavePersonality = async (personality: any) => {
+    if (!editingBot) return;
+    try {
+      await updatePersonality.mutateAsync({
+        botId: editingBot,
+        data: {
+          description: personality.description,
+          humor: personality.traits.humor,
+          formality: personality.traits.formality,
+          enthusiasm: personality.traits.enthusiasm,
+          technicality: personality.traits.technicality,
+          sass: personality.traits.sass,
+          catchphrases: personality.catchphrases,
+          topics: personality.topics,
+          avoidTopics: personality.avoidTopics,
+          exampleDialogues: personality.exampleDialogues,
+        },
+      });
+      toast({ title: "Personality saved", description: "Bot personality has been updated" });
+      setEditingBot(null);
+    } catch (error) {
+      toast({ title: "Error", description: "Failed to save personality", variant: "destructive" });
+    }
   };
 
-  const currentBot = mockBots.find((b) => b.id === selectedBot);
+  const transformedBots = bots?.map(bot => ({
+    id: bot.id,
+    name: bot.name,
+    username: bot.username,
+    status: bot.status as "online" | "offline" | "connecting",
+    personality: bot.personality?.description || "No personality configured",
+    messagesSent: bot.messagesSentToday,
+    lastActive: bot.lastActiveAt ? formatTimeAgo(new Date(bot.lastActiveAt)) : "Never",
+    color: bot.color,
+  })) || [];
+
+  const transformedMessages = messages?.map(msg => ({
+    id: msg.id,
+    username: msg.username,
+    displayName: msg.displayName,
+    message: msg.message,
+    timestamp: formatTime(new Date(msg.timestamp)),
+    color: msg.color,
+    isBot: msg.isBot,
+    botId: msg.botId || undefined,
+  })) || [];
+
+  const transformedMemories = memories?.map(mem => ({
+    id: mem.id,
+    type: (mem.type === "short-term" ? "short" : mem.type === "mid-term" ? "mid" : "long") as "short" | "mid" | "long",
+    content: mem.content,
+    subject: mem.subject || "General",
+    timestamp: formatTimeAgo(new Date(mem.createdAt)),
+    importance: mem.importance,
+  })) || [];
+
+  const transformedChatters = chatters?.map(c => ({
+    username: c.username,
+    displayName: c.displayName,
+    interactionCount: c.interactionCount,
+    lastSeen: formatTimeAgo(new Date(c.lastSeenAt)),
+    facts: c.facts,
+    sentiment: c.sentiment as "positive" | "neutral" | "negative",
+    color: c.color,
+  })) || [];
+
+  const stats: DashboardStats = {
+    totalMessages: messages?.length || 0,
+    messageChange: 0,
+    memoryNodes: memories?.length || 0,
+    memoryChange: 0,
+    uniqueChatters: chatters?.length || 0,
+    chatterChange: 0,
+    uptime: status?.isRunning ? "Running" : "Stopped",
+  };
+
+  const currentBot = bots?.find(b => b.id === selectedBot);
+  const editingBotData = bots?.find(b => b.id === editingBot);
+  const editingPersonality = editingBotData?.personality;
+
+  if (botsLoading || settingsLoading) {
+    return (
+      <div className="flex flex-col gap-6 p-6 max-w-7xl mx-auto">
+        <div>
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-4 w-72 mt-2" />
+        </div>
+        <Skeleton className="h-24 w-full" />
+        <div className="grid grid-cols-4 gap-4">
+          <Skeleton className="h-24" />
+          <Skeleton className="h-24" />
+          <Skeleton className="h-24" />
+          <Skeleton className="h-24" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6 p-6 max-w-7xl mx-auto">
-      <div>
-        <h1 className="text-2xl font-semibold">Dashboard</h1>
-        <p className="text-sm text-muted-foreground">
-          Monitor and control your Twitch bot performance
-        </p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold">Dashboard</h1>
+          <p className="text-sm text-muted-foreground">
+            Monitor and control your Twitch bot performance
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <div className={`h-2 w-2 rounded-full ${isConnected ? "bg-green-500" : "bg-red-500"}`} />
+            <span className="text-xs text-muted-foreground">
+              {isConnected ? "Connected" : "Disconnected"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Input
+              placeholder="Channel name"
+              value={channelInput}
+              onChange={(e) => setChannelInput(e.target.value)}
+              className="w-40"
+              data-testid="input-channel"
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleJoinChannel}
+              disabled={joinChannel.isPending}
+              data-testid="button-join-channel"
+            >
+              {joinChannel.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Join"}
+            </Button>
+          </div>
+          <Button
+            variant={status?.isRunning ? "destructive" : "default"}
+            size="sm"
+            onClick={handleStartStop}
+            disabled={startOrchestrator.isPending || stopOrchestrator.isPending}
+            data-testid="button-toggle-orchestrator"
+          >
+            {startOrchestrator.isPending || stopOrchestrator.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : status?.isRunning ? (
+              <>
+                <Square className="h-4 w-4 mr-2" />
+                Stop
+              </>
+            ) : (
+              <>
+                <Play className="h-4 w-4 mr-2" />
+                Start
+              </>
+            )}
+          </Button>
+        </div>
       </div>
 
-      <StreamContext stream={mockStream} onRefresh={() => console.log("Refreshing stream")} />
+      <StreamContext
+        stream={{
+          title: "Configure stream title in settings",
+          category: "Not set",
+          viewerCount: 0,
+          uptime: status?.isRunning ? "Running" : "Stopped",
+          isLive: status?.isRunning || false,
+          streamerName: channel || "No channel",
+        }}
+        onRefresh={() => {
+          if (channel) {
+            updateStreamContext.mutate({ channel, data: {} });
+          }
+        }}
+      />
 
-      <StatsCards stats={mockStats} />
+      <StatsCards stats={stats} />
 
       <div>
-        <h2 className="text-lg font-medium mb-3">Your Bots</h2>
-        <BotGrid
-          bots={mockBots}
-          selectedBotId={selectedBot}
-          onEditBot={handleEditBot}
-          onSelectBot={setSelectedBot}
-        />
+        <h2 className="text-lg font-medium mb-3">Your Bots ({bots?.length || 0})</h2>
+        {transformedBots.length > 0 ? (
+          <BotGrid
+            bots={transformedBots}
+            selectedBotId={selectedBot}
+            onEditBot={handleEditBot}
+            onSelectBot={setSelectedBot}
+          />
+        ) : (
+          <div className="text-center py-8 text-muted-foreground">
+            <p>No bots configured yet.</p>
+            <p className="text-sm">Go to Bot Management to add your first bot.</p>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2">
-          <ChatLog messages={mockMessages} maxHeight="350px" />
+          <ChatLog messages={transformedMessages} maxHeight="350px" />
         </div>
         <div>
           <MessageQueue
-            messages={queuedMessages}
-            isPaused={isPaused}
-            onPauseToggle={() => setIsPaused(!isPaused)}
-            onCancelMessage={handleCancelMessage}
-            onSendNow={(id) => console.log("Send now:", id)}
+            messages={[]}
+            isPaused={!status?.isRunning}
+            onPauseToggle={handleStartStop}
+            onCancelMessage={() => {}}
+            onSendNow={() => {}}
           />
         </div>
       </div>
@@ -326,8 +333,8 @@ export default function Dashboard() {
       {selectedBot && currentBot && (
         <div className="h-[400px]">
           <MemoryPanel
-            memories={mockMemories}
-            chatters={mockChatters}
+            memories={transformedMemories}
+            chatters={transformedChatters}
             botName={currentBot.name}
           />
         </div>
@@ -338,19 +345,38 @@ export default function Dashboard() {
           <DialogHeader className="p-4 pb-0">
             <DialogTitle>Edit Personality</DialogTitle>
           </DialogHeader>
-          {editingBot && personalities[editingBot] && (
-            <div className="h-[500px]">
-              <PersonalityEditor
-                personality={personalities[editingBot]}
-                onChange={(p) =>
-                  setPersonalities((prev) => ({ ...prev, [editingBot]: p }))
-                }
-                onSave={handleSavePersonality}
-              />
-            </div>
+          {editingBot && editingPersonality && (
+            <PersonalityEditorWrapper
+              editingBot={editingBot}
+              editingBotData={editingBotData}
+              editingPersonality={editingPersonality}
+              onSave={handleSavePersonality}
+            />
           )}
         </DialogContent>
       </Dialog>
     </div>
   );
+}
+
+function formatTimeAgo(date: Date): string {
+  const now = new Date();
+  const diffMs = now.getTime() - date.getTime();
+  const diffSecs = Math.floor(diffMs / 1000);
+  const diffMins = Math.floor(diffSecs / 60);
+  const diffHours = Math.floor(diffMins / 60);
+  const diffDays = Math.floor(diffHours / 24);
+
+  if (diffSecs < 60) return `${diffSecs}s ago`;
+  if (diffMins < 60) return `${diffMins}m ago`;
+  if (diffHours < 24) return `${diffHours}h ago`;
+  return `${diffDays}d ago`;
+}
+
+function formatTime(date: Date): string {
+  return date.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
 }

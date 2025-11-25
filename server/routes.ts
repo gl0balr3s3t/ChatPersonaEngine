@@ -5,10 +5,15 @@ import { storage } from "./storage";
 import { responseOrchestrator } from "./response-orchestrator";
 import { twitchManager } from "./twitch-manager";
 import { aiEngine } from "./ai-engine";
-import { insertBotSchema, insertPersonalitySchema, insertSettingsSchema, insertMemorySchema } from "@shared/schema";
+import { insertBotSchema, insertPersonalitySchema, insertSettingsSchema, insertMemorySchema, type Bot } from "@shared/schema";
 import { z } from "zod";
 
 let wss: WebSocketServer;
+
+function sanitizeBot(bot: Bot): Omit<Bot, 'oauthToken'> & { hasToken: boolean } {
+  const { oauthToken, ...rest } = bot;
+  return { ...rest, hasToken: !!oauthToken };
+}
 
 function broadcast(data: any) {
   if (!wss) return;
@@ -27,7 +32,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const botsWithPersonalities = await Promise.all(
         bots.map(async (bot) => {
           const personality = await storage.getPersonality(bot.id);
-          return { ...bot, personality };
+          return { ...sanitizeBot(bot), personality };
         })
       );
       res.json(botsWithPersonalities);
@@ -43,7 +48,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ error: "Bot not found" });
       }
       const personality = await storage.getPersonality(bot.id);
-      res.json({ ...bot, personality });
+      res.json({ ...sanitizeBot(bot), personality });
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch bot" });
     }

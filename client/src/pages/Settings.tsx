@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect } from "react";
 import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -12,35 +12,122 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Save, RotateCcw, Trash2 } from "lucide-react";
+import { Save, RotateCcw, Trash2, Loader2 } from "lucide-react";
+import { useSettings, useUpdateSettings } from "@/hooks/use-bots";
+import { useToast } from "@/hooks/use-toast";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useForm } from "react-hook-form";
+
+interface SettingsForm {
+  autoRespond: boolean;
+  respondToMentions: boolean;
+  respondToQuestions: boolean;
+  interBotChat: boolean;
+  minResponseDelay: number;
+  maxResponseDelay: number;
+  messageSpacing: number;
+  maxMessagesPerMinute: number;
+  memoryRetention: string;
+  shortTermMinutes: number;
+  midTermHours: number;
+  logMessages: boolean;
+  debugMode: boolean;
+}
 
 export default function Settings() {
-  const [settings, setSettings] = useState({
-    autoRespond: true,
-    respondToMentions: true,
-    respondToQuestions: true,
-    interBotChat: true,
-    minResponseDelay: 2,
-    maxResponseDelay: 15,
-    messageSpacing: 30,
-    maxMessagesPerMinute: 5,
-    memoryRetention: "long",
-    shortTermMinutes: 30,
-    midTermHours: 24,
-    logMessages: true,
-    debugMode: false,
+  const { toast } = useToast();
+  const { data: settings, isLoading } = useSettings();
+  const updateSettings = useUpdateSettings();
+
+  const form = useForm<SettingsForm>({
+    defaultValues: {
+      autoRespond: true,
+      respondToMentions: true,
+      respondToQuestions: true,
+      interBotChat: true,
+      minResponseDelay: 2,
+      maxResponseDelay: 15,
+      messageSpacing: 30,
+      maxMessagesPerMinute: 5,
+      memoryRetention: "long",
+      shortTermMinutes: 30,
+      midTermHours: 24,
+      logMessages: true,
+      debugMode: false,
+    },
   });
 
-  const updateSetting = <K extends keyof typeof settings>(
-    key: K,
-    value: (typeof settings)[K]
-  ) => {
-    setSettings((prev) => ({ ...prev, [key]: value }));
+  useEffect(() => {
+    if (settings) {
+      form.reset({
+        autoRespond: settings.autoRespond,
+        respondToMentions: settings.respondToMentions,
+        respondToQuestions: settings.respondToQuestions,
+        interBotChat: settings.interBotChat,
+        minResponseDelay: settings.minResponseDelay,
+        maxResponseDelay: settings.maxResponseDelay,
+        messageSpacing: settings.messageSpacing,
+        maxMessagesPerMinute: settings.maxMessagesPerMinute,
+        memoryRetention: settings.memoryRetention,
+        shortTermMinutes: settings.shortTermMinutes,
+        midTermHours: settings.midTermHours,
+        logMessages: settings.logMessages,
+        debugMode: settings.debugMode,
+      });
+    }
+  }, [settings, form]);
+
+  const values = form.watch();
+
+  const handleSave = async () => {
+    try {
+      await updateSettings.mutateAsync(values);
+      toast({ title: "Settings saved", description: "Your changes have been applied" });
+    } catch (error) {
+      toast({ title: "Error", description: "Failed to save settings", variant: "destructive" });
+    }
   };
+
+  const handleReset = () => {
+    if (settings) {
+      form.reset({
+        autoRespond: settings.autoRespond,
+        respondToMentions: settings.respondToMentions,
+        respondToQuestions: settings.respondToQuestions,
+        interBotChat: settings.interBotChat,
+        minResponseDelay: settings.minResponseDelay,
+        maxResponseDelay: settings.maxResponseDelay,
+        messageSpacing: settings.messageSpacing,
+        maxMessagesPerMinute: settings.maxMessagesPerMinute,
+        memoryRetention: settings.memoryRetention,
+        shortTermMinutes: settings.shortTermMinutes,
+        midTermHours: settings.midTermHours,
+        logMessages: settings.logMessages,
+        debugMode: settings.debugMode,
+      });
+      toast({ title: "Settings reset", description: "Changes have been reverted" });
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex flex-col gap-6 p-6 max-w-3xl mx-auto">
+        <div className="flex items-center justify-between">
+          <div>
+            <Skeleton className="h-8 w-32" />
+            <Skeleton className="h-4 w-64 mt-2" />
+          </div>
+          <Skeleton className="h-9 w-32" />
+        </div>
+        <Skeleton className="h-48 w-full" />
+        <Skeleton className="h-48 w-full" />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6 p-6 max-w-3xl mx-auto">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
           <h1 className="text-2xl font-semibold">Settings</h1>
           <p className="text-sm text-muted-foreground">
@@ -48,12 +135,17 @@ export default function Settings() {
           </p>
         </div>
         <div className="flex gap-2">
-          <Button variant="secondary" className="gap-2" data-testid="button-reset">
+          <Button variant="secondary" className="gap-2" onClick={handleReset} data-testid="button-reset">
             <RotateCcw className="h-4 w-4" />
             Reset
           </Button>
-          <Button className="gap-2" data-testid="button-save-settings">
-            <Save className="h-4 w-4" />
+          <Button 
+            className="gap-2" 
+            onClick={handleSave}
+            disabled={updateSettings.isPending}
+            data-testid="button-save-settings"
+          >
+            {updateSettings.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             Save
           </Button>
         </div>
@@ -70,8 +162,8 @@ export default function Settings() {
               </p>
             </div>
             <Switch
-              checked={settings.autoRespond}
-              onCheckedChange={(v) => updateSetting("autoRespond", v)}
+              checked={values.autoRespond}
+              onCheckedChange={(v) => form.setValue("autoRespond", v)}
               data-testid="switch-auto-respond"
             />
           </div>
@@ -83,8 +175,8 @@ export default function Settings() {
               </p>
             </div>
             <Switch
-              checked={settings.respondToMentions}
-              onCheckedChange={(v) => updateSetting("respondToMentions", v)}
+              checked={values.respondToMentions}
+              onCheckedChange={(v) => form.setValue("respondToMentions", v)}
               data-testid="switch-mentions"
             />
           </div>
@@ -96,8 +188,8 @@ export default function Settings() {
               </p>
             </div>
             <Switch
-              checked={settings.respondToQuestions}
-              onCheckedChange={(v) => updateSetting("respondToQuestions", v)}
+              checked={values.respondToQuestions}
+              onCheckedChange={(v) => form.setValue("respondToQuestions", v)}
               data-testid="switch-questions"
             />
           </div>
@@ -109,8 +201,8 @@ export default function Settings() {
               </p>
             </div>
             <Switch
-              checked={settings.interBotChat}
-              onCheckedChange={(v) => updateSetting("interBotChat", v)}
+              checked={values.interBotChat}
+              onCheckedChange={(v) => form.setValue("interBotChat", v)}
               data-testid="switch-inter-bot"
             />
           </div>
@@ -124,24 +216,24 @@ export default function Settings() {
             <div className="flex items-center justify-between mb-2">
               <Label>Response delay range (seconds)</Label>
               <span className="text-xs text-muted-foreground font-mono">
-                {settings.minResponseDelay}s - {settings.maxResponseDelay}s
+                {values.minResponseDelay}s - {values.maxResponseDelay}s
               </span>
             </div>
             <div className="flex items-center gap-4">
               <Input
                 type="number"
-                value={settings.minResponseDelay}
-                onChange={(e) => updateSetting("minResponseDelay", Number(e.target.value))}
+                value={values.minResponseDelay}
+                onChange={(e) => form.setValue("minResponseDelay", Number(e.target.value))}
                 className="w-20"
                 min={0}
-                max={settings.maxResponseDelay}
+                max={values.maxResponseDelay}
                 data-testid="input-min-delay"
               />
               <Slider
-                value={[settings.minResponseDelay, settings.maxResponseDelay]}
+                value={[values.minResponseDelay, values.maxResponseDelay]}
                 onValueChange={([min, max]) => {
-                  updateSetting("minResponseDelay", min);
-                  updateSetting("maxResponseDelay", max);
+                  form.setValue("minResponseDelay", min);
+                  form.setValue("maxResponseDelay", max);
                 }}
                 min={0}
                 max={60}
@@ -150,10 +242,10 @@ export default function Settings() {
               />
               <Input
                 type="number"
-                value={settings.maxResponseDelay}
-                onChange={(e) => updateSetting("maxResponseDelay", Number(e.target.value))}
+                value={values.maxResponseDelay}
+                onChange={(e) => form.setValue("maxResponseDelay", Number(e.target.value))}
                 className="w-20"
-                min={settings.minResponseDelay}
+                min={values.minResponseDelay}
                 max={60}
                 data-testid="input-max-delay"
               />
@@ -164,12 +256,12 @@ export default function Settings() {
             <div className="flex items-center justify-between mb-2">
               <Label>Minimum message spacing (seconds)</Label>
               <span className="text-xs text-muted-foreground font-mono">
-                {settings.messageSpacing}s
+                {values.messageSpacing}s
               </span>
             </div>
             <Slider
-              value={[settings.messageSpacing]}
-              onValueChange={([v]) => updateSetting("messageSpacing", v)}
+              value={[values.messageSpacing]}
+              onValueChange={([v]) => form.setValue("messageSpacing", v)}
               min={5}
               max={120}
               step={5}
@@ -184,12 +276,12 @@ export default function Settings() {
             <div className="flex items-center justify-between mb-2">
               <Label>Max messages per minute (per bot)</Label>
               <span className="text-xs text-muted-foreground font-mono">
-                {settings.maxMessagesPerMinute}
+                {values.maxMessagesPerMinute}
               </span>
             </div>
             <Slider
-              value={[settings.maxMessagesPerMinute]}
-              onValueChange={([v]) => updateSetting("maxMessagesPerMinute", v)}
+              value={[values.maxMessagesPerMinute]}
+              onValueChange={([v]) => form.setValue("maxMessagesPerMinute", v)}
               min={1}
               max={20}
               step={1}
@@ -205,8 +297,8 @@ export default function Settings() {
           <div>
             <Label>Memory retention level</Label>
             <Select
-              value={settings.memoryRetention}
-              onValueChange={(v) => updateSetting("memoryRetention", v)}
+              value={values.memoryRetention}
+              onValueChange={(v) => form.setValue("memoryRetention", v)}
             >
               <SelectTrigger className="mt-1" data-testid="select-retention">
                 <SelectValue />
@@ -224,8 +316,8 @@ export default function Settings() {
               <Label>Short-term window (minutes)</Label>
               <Input
                 type="number"
-                value={settings.shortTermMinutes}
-                onChange={(e) => updateSetting("shortTermMinutes", Number(e.target.value))}
+                value={values.shortTermMinutes}
+                onChange={(e) => form.setValue("shortTermMinutes", Number(e.target.value))}
                 className="mt-1"
                 data-testid="input-short-term"
               />
@@ -234,8 +326,8 @@ export default function Settings() {
               <Label>Mid-term window (hours)</Label>
               <Input
                 type="number"
-                value={settings.midTermHours}
-                onChange={(e) => updateSetting("midTermHours", Number(e.target.value))}
+                value={values.midTermHours}
+                onChange={(e) => form.setValue("midTermHours", Number(e.target.value))}
                 className="mt-1"
                 data-testid="input-mid-term"
               />
@@ -255,8 +347,8 @@ export default function Settings() {
               </p>
             </div>
             <Switch
-              checked={settings.logMessages}
-              onCheckedChange={(v) => updateSetting("logMessages", v)}
+              checked={values.logMessages}
+              onCheckedChange={(v) => form.setValue("logMessages", v)}
               data-testid="switch-log"
             />
           </div>
@@ -268,8 +360,8 @@ export default function Settings() {
               </p>
             </div>
             <Switch
-              checked={settings.debugMode}
-              onCheckedChange={(v) => updateSetting("debugMode", v)}
+              checked={values.debugMode}
+              onCheckedChange={(v) => form.setValue("debugMode", v)}
               data-testid="switch-debug"
             />
           </div>

@@ -1,31 +1,90 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { AccountCredentials, type TwitchAccount } from "@/components/AccountCredentials";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Key, ExternalLink, Check, AlertCircle } from "lucide-react";
-
-// todo: remove mock functionality
-const initialAccounts: TwitchAccount[] = [
-  { id: "1", botName: "Pedro", username: "soy_llm_bot", oauthToken: "oauth:xxx", isConnected: true },
-  { id: "2", botName: "Maria", username: "bot_maria", oauthToken: "oauth:xxx", isConnected: true },
-  { id: "3", botName: "Dave", username: "dev_dave", oauthToken: "oauth:xxx", isConnected: false },
-  { id: "4", botName: "Luna", username: "luna_bot", oauthToken: "oauth:xxx", isConnected: true },
-  { id: "5", botName: "Max", username: "max_hype", oauthToken: "", isConnected: false },
-];
+import { Key, ExternalLink, Check, AlertCircle, Loader2 } from "lucide-react";
+import { useBots, useUpdateBot, useConnectBot, useDisconnectBot, useJoinChannel, useSettings } from "@/hooks/use-bots";
+import { useToast } from "@/hooks/use-toast";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export default function Credentials() {
-  const [accounts, setAccounts] = useState(initialAccounts);
-  const [openaiKey, setOpenaiKey] = useState("sk-...");
-  const [targetChannel, setTargetChannel] = useState("soypete");
+  const { toast } = useToast();
+  const { data: bots, isLoading: botsLoading } = useBots();
+  const { data: settings, isLoading: settingsLoading } = useSettings();
+  const [channelInput, setChannelInput] = useState("");
+  
+  const updateBot = useUpdateBot();
+  const connectBot = useConnectBot();
+  const disconnectBot = useDisconnectBot();
+  const joinChannel = useJoinChannel();
 
-  const updateAccount = (id: string, updated: TwitchAccount) => {
-    setAccounts((accs) => accs.map((a) => (a.id === id ? updated : a)));
+  useEffect(() => {
+    if (settings?.targetChannel) {
+      setChannelInput(settings.targetChannel);
+    }
+  }, [settings?.targetChannel]);
+
+  const handleSaveChannel = async () => {
+    if (!channelInput.trim()) {
+      toast({ title: "Error", description: "Channel name is required", variant: "destructive" });
+      return;
+    }
+    try {
+      await joinChannel.mutateAsync(channelInput.trim());
+      toast({ title: "Channel saved", description: `Now targeting #${channelInput}` });
+    } catch (error) {
+      toast({ title: "Error", description: "Failed to save channel", variant: "destructive" });
+    }
   };
 
-  const connectedCount = accounts.filter((a) => a.isConnected).length;
+  const handleUpdateAccount = async (id: string, updated: TwitchAccount) => {
+    try {
+      await updateBot.mutateAsync({
+        id,
+        data: {
+          oauthToken: updated.oauthToken,
+        },
+      });
+      toast({ title: "Credentials updated", description: `${updated.botName}'s token has been saved` });
+    } catch (error) {
+      toast({ title: "Error", description: "Failed to update credentials", variant: "destructive" });
+    }
+  };
+
+  const handleTestConnection = async (id: string) => {
+    try {
+      await connectBot.mutateAsync(id);
+      toast({ title: "Connected", description: "Bot successfully connected to Twitch" });
+    } catch (error) {
+      toast({ title: "Connection failed", description: "Check your OAuth token", variant: "destructive" });
+    }
+  };
+
+  const transformedAccounts: TwitchAccount[] = bots?.map(bot => ({
+    id: bot.id,
+    botName: bot.name,
+    username: bot.username,
+    oauthToken: bot.hasToken ? "oauth:***configured***" : "",
+    isConnected: bot.status === "online",
+  })) || [];
+
+  const connectedCount = transformedAccounts.filter(a => a.isConnected).length;
+
+  if (botsLoading || settingsLoading) {
+    return (
+      <div className="flex flex-col gap-6 p-6 max-w-4xl mx-auto">
+        <div>
+          <Skeleton className="h-8 w-48" />
+          <Skeleton className="h-4 w-72 mt-2" />
+        </div>
+        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-32 w-full" />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6 p-6 max-w-4xl mx-auto">
@@ -44,34 +103,13 @@ export default function Credentials() {
           </div>
           <Badge variant="default" className="gap-1">
             <Check className="h-3 w-3" />
-            Configured
+            Configured via Secrets
           </Badge>
         </div>
-        <div className="space-y-3">
-          <div>
-            <Label className="text-sm">API Key</Label>
-            <Input
-              type="password"
-              value={openaiKey}
-              onChange={(e) => setOpenaiKey(e.target.value)}
-              placeholder="sk-..."
-              className="mt-1"
-              data-testid="input-openai-key"
-            />
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Get your API key from{" "}
-            <a
-              href="https://platform.openai.com/api-keys"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-primary hover:underline inline-flex items-center gap-1"
-            >
-              OpenAI Dashboard <ExternalLink className="h-3 w-3" />
-            </a>
-          </p>
-          <Button data-testid="button-save-openai">Save API Key</Button>
-        </div>
+        <p className="text-sm text-muted-foreground">
+          Your OpenAI API key is securely stored as an environment secret. 
+          To update it, use the Secrets panel in Replit.
+        </p>
       </Card>
 
       <Card className="p-4">
@@ -82,8 +120,8 @@ export default function Credentials() {
           <div>
             <Label className="text-sm">Channel Name</Label>
             <Input
-              value={targetChannel}
-              onChange={(e) => setTargetChannel(e.target.value)}
+              value={channelInput}
+              onChange={(e) => setChannelInput(e.target.value)}
               placeholder="your_channel"
               className="mt-1"
               data-testid="input-channel"
@@ -91,29 +129,44 @@ export default function Credentials() {
           </div>
           <p className="text-xs text-muted-foreground">
             The Twitch channel all bots will join and interact in
+            {settings?.targetChannel && ` (Current: #${settings.targetChannel})`}
           </p>
-          <Button data-testid="button-save-channel">Save Channel</Button>
+          <Button 
+            onClick={handleSaveChannel}
+            disabled={joinChannel.isPending}
+            data-testid="button-save-channel"
+          >
+            {joinChannel.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+            Save Channel
+          </Button>
         </div>
       </Card>
 
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-medium">Twitch Bot Accounts</h2>
-        <Badge variant={connectedCount === 5 ? "default" : "secondary"}>
-          {connectedCount}/5 Connected
+        <Badge variant={connectedCount === bots?.length ? "default" : "secondary"}>
+          {connectedCount}/{bots?.length || 0} Connected
         </Badge>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {accounts.map((account) => (
-          <AccountCredentials
-            key={account.id}
-            account={account}
-            onChange={(updated) => updateAccount(account.id, updated)}
-            onTest={() => console.log("Testing:", account.id)}
-            onSave={() => console.log("Saving:", account.id)}
-          />
-        ))}
-      </div>
+      {transformedAccounts.length > 0 ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {transformedAccounts.map((account) => (
+            <AccountCredentials
+              key={account.id}
+              account={account}
+              onChange={(updated) => handleUpdateAccount(account.id, updated)}
+              onTest={() => handleTestConnection(account.id)}
+              onSave={() => handleUpdateAccount(account.id, account)}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="text-center py-8 text-muted-foreground">
+          <p>No bots configured yet.</p>
+          <p className="text-sm">Go to Bot Management to add bots first.</p>
+        </div>
+      )}
 
       <Card className="p-4 border-status-away/50 bg-status-away/5">
         <div className="flex items-start gap-3">

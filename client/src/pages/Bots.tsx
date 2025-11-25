@@ -1,183 +1,359 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { BotGrid } from "@/components/BotGrid";
 import { PersonalityEditor, type BotPersonality } from "@/components/PersonalityEditor";
-import { MemoryPanel, type MemoryItem, type ChatterMemory } from "@/components/MemoryPanel";
-import type { BotData } from "@/components/BotCard";
+import { MemoryPanel } from "@/components/MemoryPanel";
 import { Button } from "@/components/ui/button";
-import { Power, PowerOff, RefreshCw } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Power, PowerOff, RefreshCw, Plus, Loader2 } from "lucide-react";
+import { useBots, useCreateBot, useConnectBot, useDisconnectBot, useMemories, useChatters, useUpdatePersonality, type BotWithPersonality } from "@/hooks/use-bots";
+import { useToast } from "@/hooks/use-toast";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import type { Personality } from "@shared/schema";
 
-// todo: remove mock functionality
-const mockBots: BotData[] = [
-  {
-    id: "1",
-    name: "Pedro",
-    username: "soy_llm_bot",
-    status: "online",
-    personality: "Friendly Go enthusiast, loves helping",
-    messagesSent: 47,
-    lastActive: "2m ago",
-    color: "#8b5cf6",
-  },
-  {
-    id: "2",
-    name: "Maria",
-    username: "bot_maria",
-    status: "online",
-    personality: "Sassy Rustacean, playful rivalry",
-    messagesSent: 32,
-    lastActive: "5m ago",
-    color: "#f59e0b",
-  },
-  {
-    id: "3",
-    name: "Dave",
-    username: "dev_dave",
-    status: "connecting",
-    personality: "Chill mentor, explains concepts simply",
-    messagesSent: 18,
-    lastActive: "1m ago",
-    color: "#22c55e",
-  },
-  {
-    id: "4",
-    name: "Luna",
-    username: "luna_bot",
-    status: "online",
-    personality: "Curious learner, asks great questions",
-    messagesSent: 24,
-    lastActive: "30s ago",
-    color: "#3b82f6",
-  },
-  {
-    id: "5",
-    name: "Max",
-    username: "max_hype",
-    status: "offline",
-    personality: "Hype machine, celebrates everything",
-    messagesSent: 0,
-    lastActive: "2h ago",
-    color: "#ef4444",
-  },
-];
+function PersonalityEditorWrapper({
+  editingBot,
+  editingBotData,
+  editingPersonality,
+  onSave,
+}: {
+  editingBot: string;
+  editingBotData: BotWithPersonality | undefined;
+  editingPersonality: Personality;
+  onSave: (personality: BotPersonality) => void;
+}) {
+  const [localPersonality, setLocalPersonality] = useState<BotPersonality>({
+    id: editingBot,
+    name: editingBotData?.name || "",
+    description: editingPersonality.description,
+    traits: {
+      humor: editingPersonality.humor,
+      formality: editingPersonality.formality,
+      enthusiasm: editingPersonality.enthusiasm,
+      technicality: editingPersonality.technicality,
+      sass: editingPersonality.sass,
+    },
+    catchphrases: editingPersonality.catchphrases,
+    topics: editingPersonality.topics,
+    avoidTopics: editingPersonality.avoidTopics,
+    exampleDialogues: editingPersonality.exampleDialogues,
+  });
 
-const mockPersonalities: Record<string, BotPersonality> = {
-  "1": {
-    id: "1",
-    name: "Pedro",
-    description: "A friendly and enthusiastic Go programmer who loves helping people learn.",
-    traits: { humor: 75, formality: 30, enthusiasm: 85, technicality: 70, sass: 45 },
-    catchphrases: ["Let's gooo!", "That's the Go way!"],
-    topics: ["Go programming", "Concurrency"],
-    avoidTopics: ["Politics"],
-    exampleDialogues: [],
-  },
-  "2": {
-    id: "2",
-    name: "Maria",
-    description: "A playful Rust advocate who enjoys friendly competition.",
-    traits: { humor: 85, formality: 20, enthusiasm: 70, technicality: 80, sass: 90 },
-    catchphrases: ["Rust btw", "Memory safe from birth"],
-    topics: ["Rust", "Systems programming"],
-    avoidTopics: [],
-    exampleDialogues: [],
-  },
-  "3": {
-    id: "3",
-    name: "Dave",
-    description: "A chill mentor who explains concepts in simple terms.",
-    traits: { humor: 50, formality: 40, enthusiasm: 60, technicality: 50, sass: 20 },
-    catchphrases: ["Let me break that down", "Good question!"],
-    topics: ["Teaching", "Fundamentals"],
-    avoidTopics: [],
-    exampleDialogues: [],
-  },
-  "4": {
-    id: "4",
-    name: "Luna",
-    description: "A curious learner who asks insightful questions.",
-    traits: { humor: 65, formality: 35, enthusiasm: 80, technicality: 40, sass: 30 },
-    catchphrases: ["Ooh interesting!", "Wait, how does that work?"],
-    topics: ["Learning", "Discovery"],
-    avoidTopics: [],
-    exampleDialogues: [],
-  },
-  "5": {
-    id: "5",
-    name: "Max",
-    description: "The ultimate hype machine who celebrates every achievement.",
-    traits: { humor: 90, formality: 10, enthusiasm: 100, technicality: 30, sass: 40 },
-    catchphrases: ["HYPE!", "POG!", "Let's gooooo!"],
-    topics: ["Celebrations", "Encouragement"],
-    avoidTopics: [],
-    exampleDialogues: [],
-  },
-};
-
-const mockMemories: MemoryItem[] = [
-  { id: "1", type: "short", content: "User TechNewbie asked about IDE recommendations", subject: "Question", timestamp: "2:33 PM", importance: 0.8 },
-  { id: "2", type: "mid", content: "Stream topic: Building a Twitch bot in Go", subject: "Context", timestamp: "Today", importance: 0.9 },
-  { id: "3", type: "long", content: "Soypete streams Go content regularly", subject: "Pattern", timestamp: "6 months", importance: 0.9 },
-];
-
-const mockChatters: ChatterMemory[] = [
-  { username: "golangfan", displayName: "GolangFan", interactionCount: 234, lastSeen: "2m ago", facts: ["Loves Go"], sentiment: "positive", color: "#22c55e" },
-];
+  return (
+    <PersonalityEditor
+      personality={localPersonality}
+      onChange={setLocalPersonality}
+      onSave={() => onSave(localPersonality)}
+    />
+  );
+}
 
 export default function Bots() {
-  const [selectedBot, setSelectedBot] = useState<string>("1");
-  const [personalities, setPersonalities] = useState(mockPersonalities);
+  const { toast } = useToast();
+  const { data: bots, isLoading: botsLoading, refetch } = useBots();
+  const { data: chatters } = useChatters();
+  
+  const [selectedBot, setSelectedBot] = useState<string | undefined>();
+  const { data: memories } = useMemories(selectedBot || "");
+  
+  const [showAddBot, setShowAddBot] = useState(false);
+  const [newBotName, setNewBotName] = useState("");
+  const [newBotUsername, setNewBotUsername] = useState("");
+  const [newBotColor, setNewBotColor] = useState("#8b5cf6");
+  
+  const createBot = useCreateBot();
+  const connectBot = useConnectBot();
+  const disconnectBot = useDisconnectBot();
+  const updatePersonality = useUpdatePersonality();
 
-  const currentBot = mockBots.find((b) => b.id === selectedBot);
+  useEffect(() => {
+    if (bots && bots.length > 0 && !selectedBot) {
+      setSelectedBot(bots[0].id);
+    }
+  }, [bots, selectedBot]);
+
+  const handleCreateBot = async () => {
+    if (!newBotName.trim() || !newBotUsername.trim()) {
+      toast({ title: "Error", description: "Name and username are required", variant: "destructive" });
+      return;
+    }
+    try {
+      await createBot.mutateAsync({
+        name: newBotName.trim(),
+        username: newBotUsername.trim(),
+        color: newBotColor,
+      });
+      toast({ title: "Bot created", description: `${newBotName} has been added` });
+      setShowAddBot(false);
+      setNewBotName("");
+      setNewBotUsername("");
+    } catch (error) {
+      toast({ title: "Error", description: "Failed to create bot", variant: "destructive" });
+    }
+  };
+
+  const handleStartAll = async () => {
+    if (!bots) return;
+    for (const bot of bots) {
+      if (bot.status === "offline" && bot.hasToken) {
+        try {
+          await connectBot.mutateAsync(bot.id);
+        } catch (error) {
+          console.error(`Failed to connect ${bot.name}`);
+        }
+      }
+    }
+    toast({ title: "Starting bots", description: "All bots with credentials are being connected" });
+  };
+
+  const handleStopAll = async () => {
+    if (!bots) return;
+    for (const bot of bots) {
+      if (bot.status === "online") {
+        try {
+          await disconnectBot.mutateAsync(bot.id);
+        } catch (error) {
+          console.error(`Failed to disconnect ${bot.name}`);
+        }
+      }
+    }
+    toast({ title: "Stopping bots", description: "All bots are being disconnected" });
+  };
+
+  const handleSavePersonality = async (personality: BotPersonality) => {
+    if (!selectedBot) return;
+    try {
+      await updatePersonality.mutateAsync({
+        botId: selectedBot,
+        data: {
+          description: personality.description,
+          humor: personality.traits.humor,
+          formality: personality.traits.formality,
+          enthusiasm: personality.traits.enthusiasm,
+          technicality: personality.traits.technicality,
+          sass: personality.traits.sass,
+          catchphrases: personality.catchphrases,
+          topics: personality.topics,
+          avoidTopics: personality.avoidTopics,
+          exampleDialogues: personality.exampleDialogues,
+        },
+      });
+      toast({ title: "Personality saved", description: "Bot personality has been updated" });
+    } catch (error) {
+      toast({ title: "Error", description: "Failed to save personality", variant: "destructive" });
+    }
+  };
+
+  const transformedBots = bots?.map(bot => ({
+    id: bot.id,
+    name: bot.name,
+    username: bot.username,
+    status: bot.status as "online" | "offline" | "connecting",
+    personality: bot.personality?.description || "No personality configured",
+    messagesSent: bot.messagesSentToday,
+    lastActive: bot.lastActiveAt ? formatTimeAgo(new Date(bot.lastActiveAt)) : "Never",
+    color: bot.color,
+  })) || [];
+
+  const transformedMemories = memories?.map(mem => ({
+    id: mem.id,
+    type: (mem.type === "short-term" ? "short" : mem.type === "mid-term" ? "mid" : "long") as "short" | "mid" | "long",
+    content: mem.content,
+    subject: mem.subject || "General",
+    timestamp: formatTimeAgo(new Date(mem.createdAt)),
+    importance: mem.importance,
+  })) || [];
+
+  const transformedChatters = chatters?.map(c => ({
+    username: c.username,
+    displayName: c.displayName,
+    interactionCount: c.interactionCount,
+    lastSeen: formatTimeAgo(new Date(c.lastSeenAt)),
+    facts: c.facts,
+    sentiment: c.sentiment as "positive" | "neutral" | "negative",
+    color: c.color,
+  })) || [];
+
+  const currentBot = bots?.find(b => b.id === selectedBot);
+
+  if (botsLoading) {
+    return (
+      <div className="flex flex-col h-full p-6 gap-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <Skeleton className="h-8 w-48" />
+            <Skeleton className="h-4 w-72 mt-2" />
+          </div>
+          <Skeleton className="h-9 w-48" />
+        </div>
+        <div className="grid grid-cols-5 gap-4">
+          {[1, 2, 3, 4, 5].map(i => (
+            <Skeleton key={i} className="h-32" />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-full p-6 gap-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-2">
         <div>
           <h1 className="text-2xl font-semibold">Bot Management</h1>
           <p className="text-sm text-muted-foreground">
-            Configure and control your 5 Twitch chat bots
+            Configure and control your Twitch chat bots ({bots?.length || 0}/5)
           </p>
         </div>
         <div className="flex gap-2">
-          <Button variant="secondary" className="gap-2" data-testid="button-start-all">
+          <Button
+            variant="default"
+            className="gap-2"
+            onClick={() => setShowAddBot(true)}
+            disabled={(bots?.length || 0) >= 5}
+            data-testid="button-add-bot"
+          >
+            <Plus className="h-4 w-4" />
+            Add Bot
+          </Button>
+          <Button
+            variant="secondary"
+            className="gap-2"
+            onClick={handleStartAll}
+            data-testid="button-start-all"
+          >
             <Power className="h-4 w-4" />
             Start All
           </Button>
-          <Button variant="secondary" className="gap-2" data-testid="button-stop-all">
+          <Button
+            variant="secondary"
+            className="gap-2"
+            onClick={handleStopAll}
+            data-testid="button-stop-all"
+          >
             <PowerOff className="h-4 w-4" />
             Stop All
           </Button>
-          <Button variant="secondary" size="icon" data-testid="button-refresh">
+          <Button
+            variant="secondary"
+            size="icon"
+            onClick={() => refetch()}
+            data-testid="button-refresh"
+          >
             <RefreshCw className="h-4 w-4" />
           </Button>
         </div>
       </div>
 
-      <BotGrid
-        bots={mockBots}
-        selectedBotId={selectedBot}
-        onEditBot={setSelectedBot}
-        onSelectBot={setSelectedBot}
-      />
+      {transformedBots.length > 0 ? (
+        <BotGrid
+          bots={transformedBots}
+          selectedBotId={selectedBot}
+          onEditBot={setSelectedBot}
+          onSelectBot={setSelectedBot}
+        />
+      ) : (
+        <div className="text-center py-8 text-muted-foreground">
+          <p>No bots configured yet.</p>
+          <p className="text-sm">Click "Add Bot" to create your first bot.</p>
+        </div>
+      )}
 
-      {currentBot && (
+      {currentBot && currentBot.personality && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 flex-1 min-h-0">
           <div className="h-[450px]">
-            <PersonalityEditor
-              personality={personalities[selectedBot]}
-              onChange={(p) => setPersonalities((prev) => ({ ...prev, [selectedBot]: p }))}
-              onSave={() => console.log("Saved")}
+            <PersonalityEditorWrapper
+              editingBot={selectedBot!}
+              editingBotData={currentBot}
+              editingPersonality={currentBot.personality}
+              onSave={handleSavePersonality}
             />
           </div>
           <div className="h-[450px]">
             <MemoryPanel
-              memories={mockMemories}
-              chatters={mockChatters}
+              memories={transformedMemories}
+              chatters={transformedChatters}
               botName={currentBot.name}
             />
           </div>
         </div>
       )}
+
+      <Dialog open={showAddBot} onOpenChange={setShowAddBot}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add New Bot</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div>
+              <Label htmlFor="botName">Bot Display Name</Label>
+              <Input
+                id="botName"
+                value={newBotName}
+                onChange={(e) => setNewBotName(e.target.value)}
+                placeholder="e.g., Pedro"
+                data-testid="input-bot-name"
+              />
+            </div>
+            <div>
+              <Label htmlFor="botUsername">Twitch Username</Label>
+              <Input
+                id="botUsername"
+                value={newBotUsername}
+                onChange={(e) => setNewBotUsername(e.target.value)}
+                placeholder="e.g., soy_llm_bot"
+                data-testid="input-bot-username"
+              />
+            </div>
+            <div>
+              <Label htmlFor="botColor">Bot Color</Label>
+              <div className="flex gap-2 items-center">
+                <Input
+                  id="botColor"
+                  type="color"
+                  value={newBotColor}
+                  onChange={(e) => setNewBotColor(e.target.value)}
+                  className="w-16 h-10 p-1"
+                  data-testid="input-bot-color"
+                />
+                <span className="text-sm text-muted-foreground">{newBotColor}</span>
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowAddBot(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleCreateBot}
+              disabled={createBot.isPending}
+              data-testid="button-create-bot"
+            >
+              {createBot.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Create Bot"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
+}
+
+function formatTimeAgo(date: Date): string {
+  const now = new Date();
+  const diffMs = now.getTime() - date.getTime();
+  const diffSecs = Math.floor(diffMs / 1000);
+  const diffMins = Math.floor(diffSecs / 60);
+  const diffHours = Math.floor(diffMins / 60);
+  const diffDays = Math.floor(diffHours / 24);
+
+  if (diffSecs < 60) return `${diffSecs}s ago`;
+  if (diffMins < 60) return `${diffMins}m ago`;
+  if (diffHours < 24) return `${diffHours}h ago`;
+  return `${diffDays}d ago`;
 }
