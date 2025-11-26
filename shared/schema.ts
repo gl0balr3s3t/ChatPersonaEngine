@@ -24,16 +24,40 @@ export const botsRelations = relations(bots, ({ one, many }) => ({
 export const personalities = pgTable("personalities", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   botId: varchar("bot_id").notNull().references(() => bots.id),
+  
+  // Core identity
   description: text("description").notNull(),
+  backstory: text("backstory").notNull().default(""),
+  
+  // Rich personality profile (replaces numeric sliders)
+  personalityProfile: text("personality_profile").notNull().default(""),
+  responseStyle: text("response_style").notNull().default(""),
+  emotionalRange: text("emotional_range").notNull().default(""),
+  
+  // Communication patterns
+  writingStyle: text("writing_style").notNull().default("casual lowercase, uses abbreviations like 'lol' and 'ngl', occasional typos"),
+  vocabularyLevel: text("vocabulary_level").notNull().default("everyday casual gamer speak"),
+  emoteUsage: text("emote_usage").notNull().default("uses Twitch emotes naturally: LUL, KEKW, PogChamp, Sadge"),
+  
+  // Behavioral traits
+  triggers: text("triggers").array().notNull().default(sql`'{}'::text[]`),
+  quirks: text("quirks").array().notNull().default(sql`'{}'::text[]`),
+  catchphrases: text("catchphrases").array().notNull().default(sql`'{}'::text[]`),
+  
+  // Knowledge domains
+  topics: text("topics").array().notNull().default(sql`'{}'::text[]`),
+  expertise: text("expertise").array().notNull().default(sql`'{}'::text[]`),
+  avoidTopics: text("avoid_topics").array().notNull().default(sql`'{}'::text[]`),
+  
+  // Example interactions
+  exampleDialogues: text("example_dialogues").array().notNull().default(sql`'{}'::text[]`),
+  
+  // Legacy fields for backward compatibility (deprecated)
   humor: integer("humor").notNull().default(50),
   formality: integer("formality").notNull().default(50),
   enthusiasm: integer("enthusiasm").notNull().default(50),
   technicality: integer("technicality").notNull().default(50),
   sass: integer("sass").notNull().default(50),
-  catchphrases: text("catchphrases").array().notNull().default(sql`'{}'::text[]`),
-  topics: text("topics").array().notNull().default(sql`'{}'::text[]`),
-  avoidTopics: text("avoid_topics").array().notNull().default(sql`'{}'::text[]`),
-  exampleDialogues: text("example_dialogues").array().notNull().default(sql`'{}'::text[]`),
 });
 
 export const personalitiesRelations = relations(personalities, ({ one }) => ({
@@ -138,6 +162,40 @@ export const messageQueue = pgTable("message_queue", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// Embeddings table for semantic vector search
+export const embeddings = pgTable("embeddings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  sourceType: text("source_type").notNull(), // 'chat_message', 'memory', 'chatter_fact'
+  sourceId: varchar("source_id").notNull(),
+  content: text("content").notNull(),
+  embedding: real("embedding").array().notNull(), // OpenAI embeddings are 1536 dimensions
+  metadata: jsonb("metadata"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// Tool execution logs for agent actions
+export const toolExecutions = pgTable("tool_executions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  botId: varchar("bot_id").notNull().references(() => bots.id),
+  triggerMessageId: varchar("trigger_message_id"),
+  toolName: text("tool_name").notNull(), // 'web_search', 'db_query', 'reference_check'
+  input: jsonb("input").notNull(),
+  output: jsonb("output"),
+  status: text("status").notNull().default("pending"), // 'pending', 'running', 'completed', 'failed'
+  startedAt: timestamp("started_at").notNull().defaultNow(),
+  completedAt: timestamp("completed_at"),
+  error: text("error"),
+});
+
+// Web search cache
+export const webSearchCache = pgTable("web_search_cache", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  query: text("query").notNull(),
+  results: jsonb("results").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  expiresAt: timestamp("expires_at").notNull(),
+});
+
 export const messageQueueRelations = relations(messageQueue, ({ one }) => ({
   bot: one(bots, {
     fields: [messageQueue.botId],
@@ -153,6 +211,9 @@ export const insertChatterSchema = createInsertSchema(chatters).omit({ id: true 
 export const insertStreamContextSchema = createInsertSchema(streamContext).omit({ id: true });
 export const insertSettingsSchema = createInsertSchema(settings);
 export const insertMessageQueueSchema = createInsertSchema(messageQueue).omit({ id: true });
+export const insertEmbeddingSchema = createInsertSchema(embeddings).omit({ id: true });
+export const insertToolExecutionSchema = createInsertSchema(toolExecutions).omit({ id: true });
+export const insertWebSearchCacheSchema = createInsertSchema(webSearchCache).omit({ id: true });
 
 export type Bot = typeof bots.$inferSelect;
 export type InsertBot = z.infer<typeof insertBotSchema>;
@@ -170,6 +231,12 @@ export type Settings = typeof settings.$inferSelect;
 export type InsertSettings = z.infer<typeof insertSettingsSchema>;
 export type QueuedMessage = typeof messageQueue.$inferSelect;
 export type InsertQueuedMessage = z.infer<typeof insertMessageQueueSchema>;
+export type Embedding = typeof embeddings.$inferSelect;
+export type InsertEmbedding = z.infer<typeof insertEmbeddingSchema>;
+export type ToolExecution = typeof toolExecutions.$inferSelect;
+export type InsertToolExecution = z.infer<typeof insertToolExecutionSchema>;
+export type WebSearchCache = typeof webSearchCache.$inferSelect;
+export type InsertWebSearchCache = z.infer<typeof insertWebSearchCacheSchema>;
 
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
