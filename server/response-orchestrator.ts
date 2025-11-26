@@ -3,6 +3,8 @@ import { aiEngine } from "./ai-engine";
 import { messageTimingEngine } from "./message-timing";
 import { messageValidator } from "./message-validator";
 import { storage } from "./storage";
+import { cachedStorage } from "./cached-storage";
+import { cache } from "./cache";
 import { ChatMessage, Bot, Settings } from "@shared/schema";
 import { EventEmitter } from "events";
 
@@ -47,18 +49,20 @@ export class ResponseOrchestrator extends EventEmitter {
   }
 
   private async handleIncomingMessage(message: ChatMessage): Promise<void> {
-    const settings = await storage.getSettings();
+    const settings = await cachedStorage.getSettings();
     
     if (!settings.autoRespond) return;
 
     messageTimingEngine.recordActivity();
+    
+    cache.invalidateRecentMessages(message.channel);
 
-    const bots = await storage.getAllBots();
+    const bots = await cachedStorage.getAllBots();
     const enabledBots = bots.filter(b => b.isEnabled && b.status === "online");
 
     if (enabledBots.length === 0) return;
 
-    const recentMessages = await storage.getRecentMessages(message.channel, settings.shortTermMinutes);
+    const recentMessages = await cachedStorage.getRecentMessages(message.channel, settings.shortTermMinutes);
 
     for (const bot of enabledBots) {
       if (messageTimingEngine.isRateLimited(bot.id, settings)) {
@@ -89,7 +93,7 @@ export class ResponseOrchestrator extends EventEmitter {
     const MAX_REGENERATION_ATTEMPTS = 3;
     
     try {
-      const personality = await storage.getPersonality(bot.id);
+      const personality = await cachedStorage.getPersonality(bot.id);
       const memories = await storage.getRelevantMemories(bot.id, 15);
       
       const mentionedUsernames = recentMessages
@@ -97,11 +101,11 @@ export class ResponseOrchestrator extends EventEmitter {
         .map(m => m.username);
       const uniqueUsernames = Array.from(new Set(mentionedUsernames)).slice(0, 5);
       const chatters = await Promise.all(
-        uniqueUsernames.map(u => storage.getChatter(u))
+        uniqueUsernames.map(u => cachedStorage.getChatter(u))
       );
       const relevantChatters = chatters.filter(c => c !== undefined) as NonNullable<typeof chatters[0]>[];
 
-      const streamContext = await storage.getStreamContext(triggerMessage.channel);
+      const streamContext = await cachedStorage.getStreamContext(triggerMessage.channel);
 
       let validatedMessage: string | null = null;
       let attempts = 0;
@@ -194,7 +198,7 @@ export class ResponseOrchestrator extends EventEmitter {
 
     try {
       const now = Date.now();
-      const settings = await storage.getSettings();
+      const settings = await cachedStorage.getSettings();
 
       const entries = Array.from(this.pendingResponses.entries());
       for (const [responseId, pending] of entries) {
@@ -222,7 +226,7 @@ export class ResponseOrchestrator extends EventEmitter {
   }
 
   async sendManualMessage(botId: string, message: string, skipValidation: boolean = false): Promise<{ success: boolean; reason?: string }> {
-    const settings = await storage.getSettings();
+    const settings = await cachedStorage.getSettings();
     
     if (messageTimingEngine.isRateLimited(botId, settings)) {
       console.log(`[ResponseOrchestrator] Bot ${botId} is rate limited`);
@@ -232,7 +236,7 @@ export class ResponseOrchestrator extends EventEmitter {
     let messageToSend = messageValidator.cleanMessage(message);
     
     if (!skipValidation) {
-      const bot = await storage.getBot(botId);
+      const bot = await cachedStorage.getBot(botId);
       const validation = messageValidator.validate(messageToSend, bot?.name);
       
       if (!validation.isValid) {
@@ -255,7 +259,7 @@ export class ResponseOrchestrator extends EventEmitter {
   }
 
   async connectBot(botId: string): Promise<boolean> {
-    const bot = await storage.getBot(botId);
+    const bot = await cachedStorage.getBot(botId);
     if (!bot) return false;
     return twitchManager.connectBot(bot);
   }

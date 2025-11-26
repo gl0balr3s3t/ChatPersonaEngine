@@ -2,10 +2,13 @@ import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import { storage } from "./storage";
+import { cachedStorage } from "./cached-storage";
+import { cache } from "./cache";
 import { responseOrchestrator } from "./response-orchestrator";
 import { twitchManager } from "./twitch-manager";
 import { aiEngine } from "./ai-engine";
 import { twitchApi } from "./twitch-api";
+import { embeddingsService } from "./embeddings";
 import { insertBotSchema, insertPersonalitySchema, insertSettingsSchema, insertMemorySchema, type Bot } from "@shared/schema";
 import { z } from "zod";
 
@@ -39,10 +42,10 @@ function broadcast(data: any) {
 export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/bots", async (_req: Request, res: Response) => {
     try {
-      const bots = await storage.getAllBots();
+      const bots = await cachedStorage.getAllBots();
       const botsWithPersonalities = await Promise.all(
         bots.map(async (bot) => {
-          const personality = await storage.getPersonality(bot.id);
+          const personality = await cachedStorage.getPersonality(bot.id);
           return { ...sanitizeBot(bot), personality };
         })
       );
@@ -54,11 +57,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/bots/:id", async (req: Request, res: Response) => {
     try {
-      const bot = await storage.getBot(req.params.id);
+      const bot = await cachedStorage.getBot(req.params.id);
       if (!bot) {
         return res.status(404).json({ error: "Bot not found" });
       }
-      const personality = await storage.getPersonality(bot.id);
+      const personality = await cachedStorage.getPersonality(bot.id);
       res.json({ ...sanitizeBot(bot), personality });
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch bot" });
@@ -68,7 +71,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/bots", async (req: Request, res: Response) => {
     try {
       const parsed = insertBotSchema.parse(req.body);
-      const bot = await storage.createBot(parsed);
+      const bot = await cachedStorage.createBot(parsed);
       
       const defaultPersonality = {
         botId: bot.id,
@@ -88,7 +91,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         avoidTopics: [],
         exampleDialogues: [],
       };
-      await storage.createPersonality(defaultPersonality);
+      await cachedStorage.createPersonality(defaultPersonality);
       
       broadcast({ type: "bot:created", bot });
       res.status(201).json(bot);
@@ -102,7 +105,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/bots/:id", async (req: Request, res: Response) => {
     try {
-      const bot = await storage.updateBot(req.params.id, req.body);
+      const bot = await cachedStorage.updateBot(req.params.id, req.body);
       if (!bot) {
         return res.status(404).json({ error: "Bot not found" });
       }
@@ -115,7 +118,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete("/api/bots/:id", async (req: Request, res: Response) => {
     try {
-      await storage.deleteBot(req.params.id);
+      await cachedStorage.deleteBot(req.params.id);
       broadcast({ type: "bot:deleted", id: req.params.id });
       res.status(204).send();
     } catch (error) {
@@ -127,7 +130,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const success = await responseOrchestrator.connectBot(req.params.id);
       if (success) {
-        const bot = await storage.getBot(req.params.id);
+        const bot = await cachedStorage.getBot(req.params.id);
         broadcast({ type: "bot:connected", botId: req.params.id, bot });
         res.json({ success: true });
       } else {
@@ -141,7 +144,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/bots/:id/disconnect", async (req: Request, res: Response) => {
     try {
       await responseOrchestrator.disconnectBot(req.params.id);
-      const bot = await storage.getBot(req.params.id);
+      const bot = await cachedStorage.getBot(req.params.id);
       broadcast({ type: "bot:disconnected", botId: req.params.id, bot });
       res.json({ success: true });
     } catch (error) {
@@ -177,7 +180,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/bots/:id/personality", async (req: Request, res: Response) => {
     try {
-      const personality = await storage.getPersonality(req.params.id);
+      const personality = await cachedStorage.getPersonality(req.params.id);
       if (!personality) {
         return res.status(404).json({ error: "Personality not found" });
       }
@@ -189,19 +192,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/bots/:id/personality", async (req: Request, res: Response) => {
     try {
-      let personality = await storage.getPersonality(req.params.id);
+      let personality = await cachedStorage.getPersonality(req.params.id);
       if (!personality) {
-        const bot = await storage.getBot(req.params.id);
+        const bot = await cachedStorage.getBot(req.params.id);
         if (!bot) {
           return res.status(404).json({ error: "Bot not found" });
         }
-        personality = await storage.createPersonality({
+        personality = await cachedStorage.createPersonality({
           botId: req.params.id,
           description: req.body.description || `${bot.name} is a friendly Twitch chatter.`,
           ...req.body,
         });
       } else {
-        personality = await storage.updatePersonality(req.params.id, req.body);
+        personality = await cachedStorage.updatePersonality(req.params.id, req.body);
       }
       broadcast({ type: "personality:updated", botId: req.params.id, personality });
       res.json(personality);
@@ -259,7 +262,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/chatters", async (_req: Request, res: Response) => {
     try {
-      const chatters = await storage.getAllChatters();
+      const chatters = await cachedStorage.getAllChatters();
       res.json(chatters);
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch chatters" });
@@ -268,7 +271,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/chatters/:username", async (req: Request, res: Response) => {
     try {
-      const chatter = await storage.getChatter(req.params.username);
+      const chatter = await cachedStorage.getChatter(req.params.username);
       if (!chatter) {
         return res.status(404).json({ error: "Chatter not found" });
       }
@@ -284,8 +287,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!fact) {
         return res.status(400).json({ error: "Fact is required" });
       }
-      await storage.addChatterFact(req.params.username, fact);
-      const chatter = await storage.getChatter(req.params.username);
+      await cachedStorage.addChatterFact(req.params.username, fact);
+      const chatter = await cachedStorage.getChatter(req.params.username);
       res.json(chatter);
     } catch (error) {
       res.status(500).json({ error: "Failed to add fact" });
@@ -294,7 +297,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/stream/:channel", async (req: Request, res: Response) => {
     try {
-      const context = await storage.getStreamContext(req.params.channel);
+      const context = await cachedStorage.getStreamContext(req.params.channel);
       res.json(context || { channel: req.params.channel, isLive: false });
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch stream context" });
@@ -312,7 +315,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       const metadata = await twitchApi.getStreamMetadata(req.params.channel);
       
-      const context = await storage.updateStreamContext(req.params.channel, {
+      const context = await cachedStorage.updateStreamContext(req.params.channel, {
         channel: metadata.channelName,
         title: metadata.streamTitle,
         category: metadata.gameName,
@@ -355,7 +358,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/stream/:channel", async (req: Request, res: Response) => {
     try {
-      const context = await storage.updateStreamContext(req.params.channel, req.body);
+      const context = await cachedStorage.updateStreamContext(req.params.channel, req.body);
       broadcast({ type: "stream:updated", context });
       res.json(context);
     } catch (error) {
@@ -365,7 +368,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/settings", async (_req: Request, res: Response) => {
     try {
-      const settings = await storage.getSettings();
+      const settings = await cachedStorage.getSettings();
       res.json(settings);
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch settings" });
@@ -374,7 +377,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/settings", async (req: Request, res: Response) => {
     try {
-      const settings = await storage.updateSettings(req.body);
+      const settings = await cachedStorage.updateSettings(req.body);
       await twitchManager.refreshSettings();
       broadcast({ type: "settings:updated", settings });
       res.json(settings);
@@ -436,6 +439,74 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({ success: true });
     } catch (error) {
       res.status(500).json({ error: "Failed to stop orchestrator" });
+    }
+  });
+
+  app.get("/healthz", async (_req: Request, res: Response) => {
+    try {
+      const settings = await storage.getSettings();
+      const status = responseOrchestrator.getStatus();
+      
+      const health = {
+        status: "healthy",
+        timestamp: new Date().toISOString(),
+        uptime: process.uptime(),
+        version: "1.0.0",
+        services: {
+          database: !!settings,
+          orchestrator: status.isRunning,
+          twitch: status.connectedBots.length > 0,
+          twitchApi: twitchApi.isConfigured(),
+        },
+      };
+
+      const allServicesHealthy = health.services.database;
+      
+      res.status(allServicesHealthy ? 200 : 503).json(health);
+    } catch (error) {
+      res.status(503).json({
+        status: "unhealthy",
+        timestamp: new Date().toISOString(),
+        error: "Health check failed",
+      });
+    }
+  });
+
+  app.get("/api/metrics", async (_req: Request, res: Response) => {
+    try {
+      const cacheStats = cache.getStats();
+      const embeddingStats = embeddingsService.getStats();
+      const validatorStats = responseOrchestrator.getValidatorStats();
+      const status = responseOrchestrator.getStatus();
+
+      res.json({
+        timestamp: new Date().toISOString(),
+        uptime: process.uptime(),
+        memory: {
+          heapUsed: process.memoryUsage().heapUsed,
+          heapTotal: process.memoryUsage().heapTotal,
+          rss: process.memoryUsage().rss,
+        },
+        cache: cacheStats,
+        embeddings: embeddingStats,
+        validator: validatorStats,
+        orchestrator: {
+          isRunning: status.isRunning,
+          connectedBots: status.connectedBots.length,
+          pendingResponses: responseOrchestrator.getPendingResponseCount(),
+        },
+      });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch metrics" });
+    }
+  });
+
+  app.post("/api/cache/clear", async (_req: Request, res: Response) => {
+    try {
+      cache.clearAll();
+      res.json({ success: true, message: "Cache cleared" });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to clear cache" });
     }
   });
 

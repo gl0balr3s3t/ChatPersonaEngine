@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { db } from "./db";
 import { embeddings } from "@shared/schema";
 import { eq, sql } from "drizzle-orm";
+import { cache } from "./cache";
 import type { Embedding, InsertEmbedding } from "@shared/schema";
 
 const openai = new OpenAI({
@@ -12,18 +13,44 @@ const EMBEDDING_MODEL = "text-embedding-3-small";
 const EMBEDDING_DIMENSIONS = 1536;
 
 export class EmbeddingsService {
+  private tokensSaved = 0;
+  private cacheHits = 0;
+  private cacheMisses = 0;
+
   async createEmbedding(text: string): Promise<number[]> {
+    const cached = cache.getEmbeddingQuery(text);
+    if (cached) {
+      this.cacheHits++;
+      this.tokensSaved += Math.ceil(text.length / 4);
+      return cached;
+    }
+
+    this.cacheMisses++;
+
     try {
       const response = await openai.embeddings.create({
         model: EMBEDDING_MODEL,
         input: text,
       });
 
-      return response.data[0].embedding;
+      const embedding = response.data[0].embedding;
+      cache.setEmbeddingQuery(text, embedding);
+      return embedding;
     } catch (error) {
       console.error("[Embeddings] Failed to create embedding:", error);
       throw error;
     }
+  }
+
+  getStats() {
+    return {
+      cacheHits: this.cacheHits,
+      cacheMisses: this.cacheMisses,
+      hitRate: this.cacheHits + this.cacheMisses > 0 
+        ? this.cacheHits / (this.cacheHits + this.cacheMisses) 
+        : 0,
+      tokensSaved: this.tokensSaved,
+    };
   }
 
   async storeEmbedding(

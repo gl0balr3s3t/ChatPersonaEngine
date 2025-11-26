@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { storage } from "./storage";
+import { cachedStorage } from "./cached-storage";
 import { agentToolExecutor, AVAILABLE_TOOLS, ToolCall, ToolResult } from "./agent-tools";
 import { embeddingsService } from "./embeddings";
 import { Bot, Personality, ChatMessage, Memory, Chatter, StreamContext, Settings } from "@shared/schema";
@@ -48,7 +49,7 @@ export class AIEngine {
 
     const isQuestion = message.message.includes("?");
     if (isQuestion && settings.respondToQuestions) {
-      const personality = await storage.getPersonality(bot.id);
+      const personality = await cachedStorage.getPersonality(bot.id);
       if (personality) {
         const topicsLower = personality.topics.map(t => t.toLowerCase());
         const messageWords = message.message.toLowerCase().split(/\s+/);
@@ -426,7 +427,7 @@ Write a single chat message. No quotes, no asterisks, no roleplay formatting. Ju
   }
 
   async extractMemories(message: ChatMessage, botId: string): Promise<void> {
-    const personality = await storage.getPersonality(botId);
+    const personality = await cachedStorage.getPersonality(botId);
     if (!personality) return;
 
     const isImportant = 
@@ -439,7 +440,7 @@ Write a single chat message. No quotes, no asterisks, no roleplay formatting. Ju
       );
 
     if (isImportant) {
-      const settings = await storage.getSettings();
+      const settings = await cachedStorage.getSettings();
       
       const shortTermExpiry = new Date(Date.now() + settings.shortTermMinutes * 60 * 1000);
       const memory = await storage.createMemory({
