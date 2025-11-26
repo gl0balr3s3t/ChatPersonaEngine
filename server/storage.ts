@@ -108,7 +108,21 @@ export class DatabaseStorage implements IStorage {
 
   async getPersonality(botId: string): Promise<Personality | undefined> {
     const [personality] = await db.select().from(personalities).where(eq(personalities.botId, botId));
-    return personality || undefined;
+    if (!personality) return undefined;
+    
+    return {
+      ...personality,
+      backstory: personality.backstory || "",
+      personalityProfile: personality.personalityProfile || "",
+      responseStyle: personality.responseStyle || "",
+      emotionalRange: personality.emotionalRange || "",
+      writingStyle: personality.writingStyle || "casual lowercase, uses abbreviations",
+      vocabularyLevel: personality.vocabularyLevel || "everyday casual gamer speak",
+      emoteUsage: personality.emoteUsage || "uses Twitch emotes naturally",
+      triggers: personality.triggers || [],
+      quirks: personality.quirks || [],
+      expertise: personality.expertise || [],
+    };
   }
 
   async createPersonality(personality: InsertPersonality): Promise<Personality> {
@@ -117,7 +131,18 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updatePersonality(botId: string, personality: Partial<InsertPersonality>): Promise<Personality | undefined> {
-    const [updated] = await db.update(personalities).set(personality).where(eq(personalities.botId, botId)).returning();
+    const sanitized: Record<string, any> = {};
+    for (const [key, value] of Object.entries(personality)) {
+      if (value !== undefined) {
+        sanitized[key] = value;
+      }
+    }
+    
+    if (Object.keys(sanitized).length === 0) {
+      return this.getPersonality(botId);
+    }
+    
+    const [updated] = await db.update(personalities).set(sanitized).where(eq(personalities.botId, botId)).returning();
     return updated || undefined;
   }
 
