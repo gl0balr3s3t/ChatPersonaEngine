@@ -9,6 +9,11 @@ import { twitchManager } from "./twitch-manager";
 import { aiEngine } from "./ai-engine";
 import { twitchApi } from "./twitch-api";
 import { embeddingsService } from "./embeddings";
+import { requestQueue } from "./request-queue";
+import { rateLimiter } from "./rate-limiter";
+import { persistentQueue } from "./persistent-queue";
+import { memoryManager } from "./memory-manager";
+import { lifecycle } from "./lifecycle";
 import { insertBotSchema, insertPersonalitySchema, insertSettingsSchema, insertMemorySchema, type Bot } from "@shared/schema";
 import { z } from "zod";
 
@@ -446,21 +451,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const settings = await storage.getSettings();
       const status = responseOrchestrator.getStatus();
+      const lifecycleState = lifecycle.getState();
+      const memoryStats = memoryManager.getStats();
       
       const health = {
-        status: "healthy",
+        status: lifecycleState === "draining" ? "draining" : "healthy",
         timestamp: new Date().toISOString(),
         uptime: process.uptime(),
         version: "1.0.0",
+        lifecycle: lifecycleState,
         services: {
           database: !!settings,
           orchestrator: status.isRunning,
           twitch: status.connectedBots.length > 0,
           twitchApi: twitchApi.isConfigured(),
         },
+        memory: {
+          heapUsagePercent: memoryStats.heapUsagePercent,
+          backpressure: memoryManager.isBackpressure(),
+        },
       };
 
-      const allServicesHealthy = health.services.database;
+      const allServicesHealthy = health.services.database && lifecycleState !== "draining";
       
       res.status(allServicesHealthy ? 200 : 503).json(health);
     } catch (error) {
@@ -478,15 +490,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const embeddingStats = embeddingsService.getStats();
       const validatorStats = responseOrchestrator.getValidatorStats();
       const status = responseOrchestrator.getStatus();
+      const requestQueueStats = requestQueue.getStats();
+      const rateLimiterStats = rateLimiter.getStats();
+      const persistentQueueStats = persistentQueue.getStats();
+      const memoryStats = memoryManager.getStats();
+      const lifecycleStats = lifecycle.getStats();
+      const pendingQueueCount = await persistentQueue.getPendingCount();
 
       res.json({
         timestamp: new Date().toISOString(),
         uptime: process.uptime(),
-        memory: {
-          heapUsed: process.memoryUsage().heapUsed,
-          heapTotal: process.memoryUsage().heapTotal,
-          rss: process.memoryUsage().rss,
-        },
+        lifecycle: lifecycleStats,
+        memory: memoryStats,
         cache: cacheStats,
         embeddings: embeddingStats,
         validator: validatorStats,
@@ -494,6 +509,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
           isRunning: status.isRunning,
           connectedBots: status.connectedBots.length,
           pendingResponses: responseOrchestrator.getPendingResponseCount(),
+        },
+        requestQueue: {
+          ...requestQueueStats,
+          processingTimes: undefined,
+        },
+        rateLimiter: rateLimiterStats,
+        persistentQueue: {
+          ...persistentQueueStats,
+          pendingCount: pendingQueueCount,
         },
       });
     } catch (error) {

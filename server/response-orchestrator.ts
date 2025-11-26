@@ -5,6 +5,10 @@ import { messageValidator } from "./message-validator";
 import { storage } from "./storage";
 import { cachedStorage } from "./cached-storage";
 import { cache } from "./cache";
+import { requestQueue } from "./request-queue";
+import { rateLimiter } from "./rate-limiter";
+import { persistentQueue } from "./persistent-queue";
+import { memoryManager } from "./memory-manager";
 import { ChatMessage, Bot, Settings } from "@shared/schema";
 import { EventEmitter } from "events";
 
@@ -24,16 +28,25 @@ export class ResponseOrchestrator extends EventEmitter {
   async start(): Promise<void> {
     if (this.isRunning) return;
     this.isRunning = true;
+    
+    persistentQueue.setProcessCallback(async (item) => {
+      return await twitchManager.sendMessage(item.botId, item.message);
+    });
+    await persistentQueue.start();
 
     await twitchManager.initialize();
 
     twitchManager.on("message", async (message: ChatMessage) => {
+      if (memoryManager.isBackpressure()) {
+        console.log("[ResponseOrchestrator] Skipping message processing due to backpressure");
+        return;
+      }
       await this.handleIncomingMessage(message);
     });
 
     this.queueInterval = setInterval(() => this.processQueue(), 1000);
     
-    console.log("[ResponseOrchestrator] Started");
+    console.log("[ResponseOrchestrator] Started with all optimization layers");
   }
 
   async stop(): Promise<void> {
@@ -43,6 +56,8 @@ export class ResponseOrchestrator extends EventEmitter {
       clearInterval(this.queueInterval);
       this.queueInterval = null;
     }
+
+    persistentQueue.stop();
 
     await twitchManager.disconnectAll();
     console.log("[ResponseOrchestrator] Stopped");
@@ -65,7 +80,8 @@ export class ResponseOrchestrator extends EventEmitter {
     const recentMessages = await cachedStorage.getRecentMessages(message.channel, settings.shortTermMinutes);
 
     for (const bot of enabledBots) {
-      if (messageTimingEngine.isRateLimited(bot.id, settings)) {
+      const twitchCheck = rateLimiter.checkTwitchLimit(bot.id);
+      if (!twitchCheck.allowed || messageTimingEngine.isRateLimited(bot.id, settings)) {
         continue;
       }
 
@@ -91,72 +107,79 @@ export class ResponseOrchestrator extends EventEmitter {
     settings: Settings
   ): Promise<void> {
     const MAX_REGENERATION_ATTEMPTS = 3;
+    const requestId = `${bot.id}-${triggerMessage.id}-${Date.now()}`;
+    const dedupeKey = `response:${bot.id}:${triggerMessage.id}`;
     
     try {
-      const personality = await cachedStorage.getPersonality(bot.id);
-      const memories = await storage.getRelevantMemories(bot.id, 15);
-      
-      const mentionedUsernames = recentMessages
-        .filter(m => !m.isBot)
-        .map(m => m.username);
-      const uniqueUsernames = Array.from(new Set(mentionedUsernames)).slice(0, 5);
-      const chatters = await Promise.all(
-        uniqueUsernames.map(u => cachedStorage.getChatter(u))
-      );
-      const relevantChatters = chatters.filter(c => c !== undefined) as NonNullable<typeof chatters[0]>[];
-
-      const streamContext = await cachedStorage.getStreamContext(triggerMessage.channel);
-
-      let validatedMessage: string | null = null;
-      let attempts = 0;
-
-      while (!validatedMessage && attempts < MAX_REGENERATION_ATTEMPTS) {
-        attempts++;
-        
-        const response = await aiEngine.generateResponse({
-          bot,
-          personality: personality || null,
-          recentMessages,
-          memories,
-          relevantChatters,
-          streamContext: streamContext || null,
-          settings,
-          triggerMessage,
-          conversationType: responseType as any,
-        });
-
-        if (!response.shouldRespond || !response.message) {
-          return;
-        }
-
-        let messageToCheck = messageValidator.cleanMessage(response.message);
-        
-        const validation = messageValidator.validate(messageToCheck, bot.name);
-
-        if (validation.isValid) {
-          validatedMessage = messageToCheck;
-          if (validation.severity === "warning") {
-            console.log(`[ResponseOrchestrator] Message passed with warning (${bot.name}): ${validation.reason}`);
-          }
-        } else {
-          console.log(`[ResponseOrchestrator] Message rejected (${bot.name}, attempt ${attempts}/${MAX_REGENERATION_ATTEMPTS}): ${validation.reason}`);
-          
-          if (validation.suggestedAction === "discard") {
-            console.log(`[ResponseOrchestrator] Discarding message, will not regenerate`);
-            return;
-          }
-          
-          if (attempts >= MAX_REGENERATION_ATTEMPTS) {
-            console.log(`[ResponseOrchestrator] Max regeneration attempts reached, discarding response`);
-            this.emit("responseRejected", {
-              botId: bot.id,
-              reason: validation.reason,
-              attempts,
-            });
-            return;
-          }
-        }
+      const openaiCheck = rateLimiter.checkOpenAILimit(2000);
+      if (!openaiCheck.allowed) {
+        console.log(`[ResponseOrchestrator] OpenAI rate limited for ${bot.name}, retry after ${openaiCheck.retryAfter}ms`);
+        return;
       }
+
+      const validatedMessage = await requestQueue.enqueue(
+        bot.id,
+        requestId,
+        async () => {
+          const personality = await cachedStorage.getPersonality(bot.id);
+          const memories = await storage.getRelevantMemories(bot.id, 15);
+          
+          const mentionedUsernames = recentMessages
+            .filter(m => !m.isBot)
+            .map(m => m.username);
+          const uniqueUsernames = Array.from(new Set(mentionedUsernames)).slice(0, 5);
+          const chatters = await Promise.all(
+            uniqueUsernames.map(u => cachedStorage.getChatter(u))
+          );
+          const relevantChatters = chatters.filter(c => c !== undefined) as NonNullable<typeof chatters[0]>[];
+
+          const streamContext = await cachedStorage.getStreamContext(triggerMessage.channel);
+
+          let validated: string | null = null;
+          let attempts = 0;
+
+          while (!validated && attempts < MAX_REGENERATION_ATTEMPTS) {
+            attempts++;
+            
+            const response = await aiEngine.generateResponse({
+              bot,
+              personality: personality || null,
+              recentMessages,
+              memories,
+              relevantChatters,
+              streamContext: streamContext || null,
+              settings,
+              triggerMessage,
+              conversationType: responseType as any,
+            });
+
+            rateLimiter.consumeOpenAITokens(1500, 500);
+
+            if (!response.shouldRespond || !response.message) {
+              return null;
+            }
+
+            let messageToCheck = messageValidator.cleanMessage(response.message);
+            const validation = messageValidator.validate(messageToCheck, bot.name);
+
+            if (validation.isValid) {
+              validated = messageToCheck;
+              if (validation.severity === "warning") {
+                console.log(`[ResponseOrchestrator] Message passed with warning (${bot.name}): ${validation.reason}`);
+              }
+            } else {
+              console.log(`[ResponseOrchestrator] Message rejected (${bot.name}, attempt ${attempts}/${MAX_REGENERATION_ATTEMPTS}): ${validation.reason}`);
+              
+              if (validation.suggestedAction === "discard") {
+                return null;
+              }
+            }
+          }
+
+          return validated;
+        },
+        { priority: responseType === "mention" ? 10 : 0, deduplicationKey: dedupeKey }
+      );
 
       if (!validatedMessage) {
         return;
@@ -169,25 +192,28 @@ export class ResponseOrchestrator extends EventEmitter {
         settings
       );
 
-      const scheduledTime = Date.now() + delay;
+      const scheduledTime = new Date(Date.now() + delay);
 
-      const responseId = `${bot.id}-${triggerMessage.id}-${Date.now()}`;
-      this.pendingResponses.set(responseId, {
-        botId: bot.id,
-        message: validatedMessage,
-        scheduledTime,
+      await persistentQueue.enqueue(bot.id, validatedMessage, scheduledTime, {
         triggerMessageId: triggerMessage.id,
+        responseType,
+        priority: responseType === "mention" ? 10 : 0,
       });
+
+      rateLimiter.consumeTwitchToken(bot.id);
 
       this.emit("responseQueued", {
         botId: bot.id,
         message: validatedMessage,
         delay,
         responseType,
-        validationAttempts: attempts,
       });
 
     } catch (error) {
+      if ((error as Error).message.includes("Circuit breaker")) {
+        console.log(`[ResponseOrchestrator] Circuit breaker open for ${bot.name}, skipping`);
+        return;
+      }
       console.error(`[ResponseOrchestrator] Error queueing response for ${bot.name}:`, error);
     }
   }

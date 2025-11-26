@@ -159,7 +159,15 @@ export const messageQueue = pgTable("message_queue", {
   message: text("message").notNull(),
   scheduledFor: timestamp("scheduled_for").notNull(),
   status: text("status").notNull().default("pending"),
+  triggerMessageId: varchar("trigger_message_id"),
+  responseType: text("response_type").notNull().default("auto"),
+  priority: integer("priority").notNull().default(0),
+  attempts: integer("attempts").notNull().default(0),
+  maxAttempts: integer("max_attempts").notNull().default(3),
+  lastError: text("last_error"),
+  metadata: jsonb("metadata"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+  processedAt: timestamp("processed_at"),
 });
 
 // Embeddings table for semantic vector search
