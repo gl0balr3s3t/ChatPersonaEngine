@@ -2,13 +2,13 @@
 
 ## Overview
 
-This is a comprehensive multi-bot management platform for Twitch chat interactions. The system orchestrates 5 AI-powered chat bots with unique personalities, hierarchical memory systems, and human-like conversation patterns. The application enables streamers to manage bot behaviors, monitor live chat, and create engaging automated interactions during live streams.
+This is a comprehensive multi-bot management platform for Twitch chat interactions. The system orchestrates up to 10 AI-powered chat bots with unique personalities, hierarchical memory systems, and human-like conversation patterns. The application enables streamers to manage bot behaviors, monitor live chat, and create engaging automated interactions during live streams.
 
 **Core Features:**
-- Multi-bot orchestration with individual personality profiles
-- AI-powered response generation using OpenAI
-- Hierarchical memory system (short/mid/long-term)
-- Real-time chat monitoring and message queueing
+- Multi-bot orchestration with individual rich text personality profiles (iam_pedro framework inspired)
+- AI-powered response generation using OpenAI with tool calling capabilities
+- Hierarchical memory system (short/mid/long-term) with vector embeddings for semantic search
+- Real-time web search integration for current information retrieval
 - Human-like typing delays and conversation timing
 - WebSocket-based live updates
 
@@ -41,6 +41,10 @@ Preferred communication style: Simple, everyday language.
 - Responsive grid system for bot cards (1-3 columns based on viewport)
 - Real-time data updates with optimistic UI patterns
 
+**Key Components:**
+- `PersonalityEditor` - 4-tab interface (Identity, Persona, Style, Knowledge) for rich text personality configuration
+- Bot management cards with status indicators and quick actions
+
 ### Backend Architecture
 
 **Runtime:** Node.js with Express.js server
@@ -57,21 +61,41 @@ Preferred communication style: Simple, everyday language.
    - Coordinates timing between multiple bots to prevent spam
 
 2. **AI Engine** (`ai-engine.ts`)
-   - OpenAI GPT integration for natural language generation
-   - Context-aware response generation using personality traits and memories
+   - OpenAI GPT-4o integration with tool calling support
+   - Context-aware response generation using rich text personality profiles
+   - Semantic context retrieval via vector embeddings
    - Conversation type detection (mentions, questions, topics, inter-bot)
+   - Support for async tool execution with follow-up responses
 
-3. **Twitch Manager** (`twitch-manager.ts`)
+3. **Agent Tools** (`agent-tools.ts`)
+   - Tool executor with 4 available actions:
+     - `web_search` - Real-time web search via DuckDuckGo
+     - `check_memory` - Semantic memory search using embeddings
+     - `lookup_chatter` - User profile and history lookup
+     - `search_chat_history` - Chat history search
+
+4. **Web Search Service** (`web-search.ts`)
+   - DuckDuckGo integration for real-time information
+   - Result caching in database to reduce API calls
+   - Configurable result limits and timeout
+
+5. **Embeddings Service** (`embeddings.ts`)
+   - OpenAI text-embedding-3-small model integration
+   - Vector storage and similarity search
+   - Fallback text search when vector extension unavailable
+   - Indexes chat messages, memories, and chatter facts
+
+6. **Twitch Manager** (`twitch-manager.ts`)
    - tmi.js integration for Twitch chat IRC connections
    - Manages multiple concurrent bot connections
    - Message buffering and event emission
 
-4. **Message Timing Engine** (`message-timing.ts`)
+7. **Message Timing Engine** (`message-timing.ts`)
    - Human-like typing delay calculation based on message length
    - Anti-flood protection and rate limiting
    - Activity-based response delay modulation
 
-5. **Message Quality Validator** (`message-validator.ts`)
+8. **Message Quality Validator** (`message-validator.ts`)
    - Filters all bot messages before sending to ensure human-like quality
    - Detects and rejects error messages ("ERROR", "undefined", "I cannot access data")
    - Blocks AI self-references ("As an AI", "I'm a language model")
@@ -80,14 +104,17 @@ Preferred communication style: Simple, everyday language.
    - Supports automatic regeneration (up to 3 attempts) for rejected messages
    - Provides quality metrics via `/api/validator/stats` endpoint
 
-6. **Storage Layer** (`storage.ts`)
+9. **Storage Layer** (`storage.ts`)
    - Abstraction over database operations
    - Handles all CRUD operations for bots, personalities, memories, chatters, and settings
+   - Sanitizes partial updates to prevent undefined overwrites
+   - Provides sensible defaults for legacy data
 
 **Architectural Patterns:**
 - Event-driven architecture using Node.js EventEmitter
 - Service layer pattern separating business logic from routes
 - Repository pattern for data access abstraction
+- Tool calling pattern for agent-like capabilities
 
 ### Data Storage
 
@@ -101,10 +128,18 @@ Preferred communication style: Simple, everyday language.
 
 **Key Tables:**
 - `bots` - Bot accounts with OAuth tokens and status
-- `personalities` - Bot personality traits, catchphrases, topics
+- `personalities` - Rich text personality profiles with:
+  - `description`, `backstory` - Identity information
+  - `personalityProfile`, `responseStyle`, `emotionalRange` - Persona traits
+  - `writingStyle`, `vocabularyLevel`, `emoteUsage` - Style configuration
+  - `topics`, `expertise`, `triggers`, `quirks`, `catchphrases`, `avoidTopics` - Knowledge arrays
+  - `exampleDialogues` - Sample responses for tone matching
 - `chat_messages` - Message history for context
 - `memories` - Hierarchical memory (short/mid/long-term) with importance scoring
 - `chatters` - User profiles with interaction history and facts
+- `embeddings` - Vector embeddings for semantic search
+- `web_search_cache` - Cached web search results
+- `tool_executions` - Logging of agent tool usage
 - `stream_context` - Live stream metadata
 - `settings` - Global configuration
 - `message_queue` - Scheduled bot responses
@@ -115,10 +150,16 @@ Preferred communication style: Simple, everyday language.
 ### External Dependencies
 
 **AI Services:**
-- **OpenAI API** - GPT models for natural language generation and conversation
-  - Used for bot personality-driven responses
+- **OpenAI API** - GPT-4o for natural language generation and conversation
+  - Used for bot personality-driven responses with tool calling
+  - text-embedding-3-small for semantic embeddings
   - Context-aware with memory integration
   - API key required via `OPENAI_API_KEY` environment variable
+
+**Web Search:**
+- **DuckDuckGo API** - Real-time web search for current information
+  - No API key required
+  - Results cached in database
 
 **Twitch Integration:**
 - **tmi.js** - Twitch IRC client library
@@ -175,3 +216,12 @@ Preferred communication style: Simple, everyday language.
 - `TWITCH_CLIENT_SECRET` - Twitch Developer Application Client Secret (for stream metadata)
 - Bot OAuth tokens stored per-bot in database
 - Target Twitch channel configurable via settings
+
+## Recent Changes
+
+- **Personality System Overhaul**: Replaced numeric slider-based personality traits with rich text profiles inspired by iam_pedro framework
+- **Tool Calling Architecture**: Added agent-like capabilities with web search, memory search, chatter lookup, and chat history search
+- **Vector Embeddings**: Implemented semantic search using OpenAI embeddings for more intelligent context retrieval
+- **Web Search Integration**: Added DuckDuckGo search for real-time information access
+- **Frontend Redesign**: Rebuilt PersonalityEditor with 4-tab interface (Identity, Persona, Style, Knowledge)
+- **Storage Improvements**: Added sanitization for partial updates and default value handling for legacy data
